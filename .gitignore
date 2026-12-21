@@ -1,0 +1,7 @@
+node_modules
+dist
+.venv
+assets/raw/
+tools/**/.venv
+test-results
+playwright-report
