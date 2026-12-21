@@ -1,0 +1,13 @@
+{
+  "file": "lumina_font.png",
+  "cellW": 6,
+  "cellH": 8,
+  "glyphW": 5,
+  "glyphH": 7,
+  "first": 32,
+  "last": 126,
+  "count": 95,
+  "cols": 16,
+  "rows": 6,
+  "color": "#d6fbf2"
+}

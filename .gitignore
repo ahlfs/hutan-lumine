@@ -3,5 +3,7 @@ dist
 .venv
 assets/raw/
 tools/**/.venv
+__pycache__/
+*.pyc
 test-results
 playwright-report
