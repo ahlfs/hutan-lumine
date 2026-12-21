@@ -6,10 +6,8 @@ export interface EnergyState {
   locked: boolean;
 }
 
-const MAX_ENERGY = 100;
-
 export function createEnergy(): EnergyState {
-  return { energy: MAX_ENERGY, on: false, locked: false };
+  return { energy: TUNING.maxEnergy, on: false, locked: false };
 }
 
 /**
@@ -39,8 +37,8 @@ export function stepEnergy(s: EnergyState, dtMs: number, wantGlow: boolean): Ene
         energy = TUNING.glowRestartAt;
         locked = false;
       }
-    } else if (energy > MAX_ENERGY) {
-      energy = MAX_ENERGY;
+    } else if (energy > TUNING.maxEnergy) {
+      energy = TUNING.maxEnergy;
     }
   }
 
