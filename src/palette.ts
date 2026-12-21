@@ -4,3 +4,8 @@ export const PALETTE = [
   '#35c7c0', '#8ff5e0', '#d6fbf2', '#5c1f4f',
   '#b83a8f', '#ff7ad9', '#f2c14e', '#fff3c4',
 ] as const;
+
+/** Konversi hex palet (#rrggbb) ke angka 0xrrggbb untuk API Phaser (tint, fill). */
+export function colorOf(hex: string): number {
+  return parseInt(hex.replace('#', ''), 16);
+}
