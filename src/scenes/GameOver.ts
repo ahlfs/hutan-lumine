@@ -12,7 +12,7 @@ const MAX_NAME = 12;
 const DEFAULT_NAME = 'ANON';
 
 const LAYOUT = {
-  groundY: 100,
+  groundY: 95,
   panelY: 181,
   panelW: 316,
   panelH: 152,
