@@ -1,0 +1,22 @@
+# --- hutan-lumina ---
+lumina.ahlulfirdaus.cv {
+    encode zstd gzip
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        Strict-Transport-Security "max-age=31536000"
+    }
+    @assets path /assets/*
+    header @assets >Cache-Control "public, max-age=31536000, immutable"
+    @docs not path /assets/*
+    header @docs >Cache-Control "no-cache"
+    log {
+        output file /var/log/caddy/lumina.log {
+            roll_size 20MiB
+            roll_keep 5
+        }
+    }
+    root * /srv/hutan-lumina/web
+    file_server
+}
