@@ -79,7 +79,7 @@ test('glow: energi turun saat ditahan, regen saat dilepas (level 2 gelap)', asyn
 });
 
 test('spora menambah skor, musuh mengurangi nyawa, respawn di checkpoint', async ({ page }) => {
-  await openGame(page, 2);
+  await openGame(page, 1);
   const spore = (await page.evaluate(() => window.__hutan!.sporePos?.() ?? []))[0];
   expect(spore).toBeTruthy();
   await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [spore.x, spore.y]);
@@ -110,6 +110,8 @@ test('pause ESC membuka JEDA lalu ESC lagi kembali ke Game', async ({ page }) =>
 
 test('level clear: portal membuka level berikutnya dan menyimpan rekor', async ({ page }) => {
   await openGame(page, 1);
+  // Mulai dari progres bersih agar pengujian unlock bermakna.
+  await page.evaluate(() => window.localStorage.setItem('hutan-lumina.progress.v1', JSON.stringify({ unlocked: 1 })));
   const portal = await page.evaluate(() => window.__hutan!.terrain!());
   expect(portal).toBeTruthy();
   // Portal level 1 ada di kolom lebar-5; posisinya diambil dari entity lewat teleport ke ujung level.
