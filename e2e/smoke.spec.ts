@@ -13,6 +13,8 @@ declare global {
       probe?: () => {
         body: { blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
       };
+      scene?: { registry: { get: (key: string) => any } };
+      player?: { sprite?: { frame?: { name?: string } } };
     };
   }
 }
@@ -26,6 +28,9 @@ async function tap(page: Page, key: string, ms = 140): Promise<void> {
   await page.keyboard.down(key);
   await page.waitForTimeout(ms);
   await page.keyboard.up(key);
+  // InputMap membaca isDown per frame; beri 1 frame agar pelepasan tombol terbaca
+  // sebelum tap berikutnya (mis. dua ArrowRight berurutan memilih level 3).
+  await page.waitForTimeout(80);
 }
 
 async function openGame(page: Page, level = 1): Promise<void> {
@@ -308,4 +313,115 @@ test.describe('mobile', () => {
 test('desktop: tidak ada tombol sentuh', async ({ page }) => {
   await openGame(page, 1);
   await expect(page.locator('#touch button')).toHaveCount(0);
+});
+
+test.describe('nyawa, cahaya, & animasi mati', () => {
+  const rightmostSlime = async (page: Page) => {
+    const list = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).filter((e) => e.kind === 'slime');
+    return list.sort((a, b) => b.x - a.x)[0];
+  };
+
+  test('HUD: nyawa tampil sebagai hati, berubah kosong saat kena', async ({ page }) => {
+    await openGame(page, 1);
+    await page.waitForTimeout(200);
+    const hearts = () => page.evaluate(() => window.__hutan!.scene!.registry.get('hudHearts'));
+    expect(await hearts()).toEqual(['full', 'full', 'full']);
+
+    const slime = await rightmostSlime(page);
+    expect(slime).toBeTruthy();
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    await page.waitForFunction(() => (window.__hutan?.getState?.().lives ?? 3) < 3, null, { timeout: 5000 });
+    await page.waitForFunction(
+      () => JSON.stringify(window.__hutan!.scene!.registry.get('hudHearts')) === JSON.stringify(['full', 'full', 'empty']),
+      null,
+      { timeout: 3000 },
+    );
+    expect(await hearts()).toEqual(['full', 'full', 'empty']);
+  });
+
+  test('cahaya tidak membunuh: slime mengkeret dan tetap hidup', async ({ page }) => {
+    await openGame(page, 1);
+    const before = await state(page);
+    const slime = await rightmostSlime(page);
+    expect(slime).toBeTruthy();
+
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x - 40, y), [slime!.x, slime!.y]);
+    await page.waitForTimeout(400);
+    await page.keyboard.down('x');
+    await page.waitForTimeout(600);
+    const lit = await state(page);
+    const frozenA = await rightmostSlime(page);
+    await page.waitForTimeout(600);
+    const frozenB = await rightmostSlime(page);
+    await page.keyboard.up('x');
+
+    expect(lit.glowOn).toBe(true);
+    expect(lit.enemies).toBe(before.enemies);
+    expect(lit.lives).toBe(before.lives);
+    expect(Math.abs(frozenB!.x - frozenA!.x)).toBeLessThanOrEqual(2);
+  });
+
+  test('stomp slime: skor +100, animasi mati berjalan lalu sprite hilang', async ({ page }) => {
+    await openGame(page, 1);
+    const before = await state(page);
+    const slime = await rightmostSlime(page);
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y - 52), [slime!.x, slime!.y]);
+    await page.waitForFunction(() => (window.__hutan?.getState?.().dying ?? 0) > 0, null, { timeout: 4000 });
+    const dying = await state(page);
+
+    expect(dying.deaths).toContain('slime');
+    expect(dying.enemies).toBe(before.enemies - 1);
+    expect(dying.score).toBeGreaterThanOrEqual(before.score + 100);
+    await page.waitForFunction(() => window.__hutan?.getState?.().dying === 0, null, { timeout: 2500 });
+  });
+
+  test('kematian pemain memakai frame die_* lalu kembali idle setelah respawn', async ({ page }) => {
+    await openGame(page, 1);
+    await page.waitForTimeout(300);
+    const slime = await rightmostSlime(page);
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    await page.waitForFunction(() => window.__hutan?.getState?.().dead === true, null, { timeout: 4000 });
+    const frame = await page.evaluate(() => window.__hutan!.player?.sprite?.frame?.name);
+    expect(['die_0', 'die_1']).toContain(frame);
+    await page.waitForFunction(() => window.__hutan?.getState?.().dead === false, null, { timeout: 4000 });
+    const after = await page.evaluate(() => window.__hutan!.player?.sprite?.frame?.name);
+    expect(String(after)).toMatch(/^idle_/);
+  });
+
+  test('boss: cahaya memakunya tanpa melukai, tiga injakan mengalahkannya', async ({ page }) => {
+    await openGame(page, 3);
+    await page.waitForTimeout(400);
+    const boss = await page.evaluate(() => window.__hutan!.bossPos?.());
+    expect(boss).toBeTruthy();
+
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x - 70, y), [boss!.x, boss!.y]);
+    await page.waitForTimeout(400);
+    await page.keyboard.down('x');
+    await page.waitForTimeout(900);
+    const stunned = await state(page);
+    await page.keyboard.up('x');
+    expect(stunned.bossStunned).toBe(true);
+    expect(stunned.bossHits).toBe(0);
+    expect(stunned.bossAlive).toBe(true);
+
+    for (let i = 1; i <= 4; i++) {
+      const cur = await state(page);
+      if (cur.bossAlive === false) break;
+      const b = await page.evaluate(() => window.__hutan!.bossPos?.());
+      if (!b) break;
+      await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y - 56), [b.x, b.y]);
+      await page.waitForFunction(
+        (n) => {
+          const s = window.__hutan?.getState?.();
+          return (s?.bossHits ?? 0) >= n || s?.bossAlive === false;
+        },
+        i,
+        { timeout: 4000 },
+      );
+      await page.waitForTimeout(420);
+    }
+    const end = await state(page);
+    expect(end.bossAlive).toBe(false);
+    expect(end.deaths).toContain('boss');
+  });
 });

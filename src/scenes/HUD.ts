@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { TUNING, VIEW } from '../config';
 import { colorOf, PALETTE } from '../palette';
-import { addBitmapText } from '../ui/bitmapText';
+import { addShadowText } from '../ui/bitmapText';
+import { addHalo, ensureFxTextures } from '../ui/fx';
 
 export interface HudData {
   level: number;
@@ -14,13 +15,12 @@ export interface HudData {
 }
 
 const LAYOUT = {
-  lifeX: 12,
-  lifeY: 12,
-  lifeGap: 16,
-  lifeScale: 12 / 32,
+  heartX: 10,
+  heartY: 6,
+  heartGap: 17,
   barX: 12,
-  barY: 26,
-  barW: 60,
+  barY: 27,
+  barW: 66,
   barH: 6,
   scoreRight: VIEW.w - 12,
   scoreY: 10,
@@ -34,30 +34,37 @@ const SCORE_DIGITS = 6;
 
 /** Overlay HUD; membaca data dari registry dengan key `hud` tiap frame (diisi Game). */
 export class HUD extends Phaser.Scene {
-  private lives: Phaser.GameObjects.Image[] = [];
+  private hearts: Phaser.GameObjects.Image[] = [];
   private barFill!: Phaser.GameObjects.Rectangle;
+  private barShine!: Phaser.GameObjects.Rectangle;
+  private barGlow!: Phaser.GameObjects.Image;
   private scoreText!: Phaser.GameObjects.BitmapText;
   private nameText!: Phaser.GameObjects.BitmapText;
   private edges: Phaser.GameObjects.Rectangle[] = [];
+  private prevLives = -1;
+  private heartSig = '';
 
   constructor() {
     super('HUD');
   }
 
   create(): void {
-    this.lives = [];
+    ensureFxTextures(this);
+    this.hearts = [];
     this.edges = [];
+    this.prevLives = -1;
 
     for (let i = 0; i < TUNING.maxLives; i++) {
-      this.add
-        .image(LAYOUT.lifeX + i * LAYOUT.lifeGap, LAYOUT.lifeY, 'hero', 'idle_0')
-        .setScale(LAYOUT.lifeScale)
-        .setDepth(10);
-      this.lives.push(this.children.list[this.children.list.length - 1] as Phaser.GameObjects.Image);
+      this.hearts.push(
+        this.add
+          .image(LAYOUT.heartX + i * LAYOUT.heartGap, LAYOUT.heartY, 'heart', 'full')
+          .setOrigin(0, 0)
+          .setDepth(10),
+      );
     }
 
     this.add
-      .rectangle(LAYOUT.barX, LAYOUT.barY, LAYOUT.barW, LAYOUT.barH, colorOf(PALETTE[1]), 0.85)
+      .rectangle(LAYOUT.barX, LAYOUT.barY, LAYOUT.barW, LAYOUT.barH, colorOf(PALETTE[1]), 0.88)
       .setOrigin(0, 0)
       .setDepth(10)
       .setStrokeStyle(1, colorOf(PALETTE[3]), 1);
@@ -65,15 +72,22 @@ export class HUD extends Phaser.Scene {
       .rectangle(LAYOUT.barX + 1, LAYOUT.barY + 1, LAYOUT.barW - 2, LAYOUT.barH - 2, colorOf(PALETTE[8]), 1)
       .setOrigin(0, 0)
       .setDepth(11);
+    this.barShine = this.add
+      .rectangle(LAYOUT.barX + 1, LAYOUT.barY + 1, LAYOUT.barW - 2, 1, colorOf(PALETTE[9]), 0.6)
+      .setOrigin(0, 0)
+      .setDepth(12);
+    this.barGlow = addHalo(this, LAYOUT.barX + 1, LAYOUT.barY + LAYOUT.barH / 2, PALETTE[9], 0.35, 0.4, 9);
 
-    this.scoreText = addBitmapText(this, LAYOUT.scoreRight, LAYOUT.scoreY, 'SKOR 000000', 8)
-      .setOrigin(1, 0)
-      .setDepth(10)
-      .setTint(colorOf(PALETTE[15]));
-    this.nameText = addBitmapText(this, VIEW.w / 2, LAYOUT.nameY, '', 8)
-      .setOrigin(0.5, 0)
-      .setDepth(10)
-      .setTint(colorOf(PALETTE[9]));
+    this.scoreText = addShadowText(this, LAYOUT.scoreRight, LAYOUT.scoreY, 'SKOR 000000', 8, {
+      origin: [1, 0],
+      depth: 10,
+      color: PALETTE[15],
+    }).text;
+    this.nameText = addShadowText(this, VIEW.w / 2, LAYOUT.nameY, '', 8, {
+      origin: [0.5, 0],
+      depth: 10,
+      color: PALETTE[9],
+    }).text;
 
     this.edges = [
       this.add.rectangle(0, 0, LAYOUT.edgeW, VIEW.h, colorOf(PALETTE[8]), 0.5).setOrigin(0, 0).setDepth(9),
@@ -88,17 +102,49 @@ export class HUD extends Phaser.Scene {
     const data = this.registry.get('hud') as HudData | undefined;
     if (!data) return;
 
-    for (let i = 0; i < this.lives.length; i++) {
-      this.lives[i].setVisible(i < data.lives);
+    if (this.prevLives < 0) this.prevLives = data.lives;
+    for (let i = 0; i < this.hearts.length; i++) {
+      const heart = this.hearts[i];
+      const full = i < data.lives;
+      if (full && heart.frame.name !== 'full') {
+        heart.setFrame('full').setScale(1).clearTint().setAlpha(1);
+      } else if (!full && heart.frame.name === 'full') {
+        this.breakHeart(heart);
+      }
+    }
+    this.prevLives = data.lives;
+    const signature = this.hearts.map((h) => h.frame.name).join(',');
+    if (signature !== this.heartSig) {
+      this.heartSig = signature;
+      this.registry.set('hudHearts', this.hearts.map((h) => h.frame.name));
     }
 
     const ratio = Phaser.Math.Clamp(data.energy / TUNING.maxEnergy, 0, 1);
+    const low = ratio * TUNING.maxEnergy < LOW_ENERGY;
     this.barFill.setScale(ratio, 1);
-    this.barFill.setFillStyle(colorOf(ratio * TUNING.maxEnergy < LOW_ENERGY ? PALETTE[13] : PALETTE[8]), 1);
+    this.barFill.setFillStyle(colorOf(low ? PALETTE[13] : PALETTE[8]), 1);
+    this.barShine.setScale(ratio, 1);
+    this.barGlow.setPosition(LAYOUT.barX + 1 + Math.round((LAYOUT.barW - 2) * ratio), LAYOUT.barY + LAYOUT.barH / 2);
+    this.barGlow.setTint(colorOf(low ? PALETTE[13] : PALETTE[9]));
+    this.barGlow.setAlpha(low ? 0.28 : 0.4 + (data.glowOn ? 0.25 : 0));
 
     this.scoreText.setText(`SKOR ${String(Math.max(0, Math.round(data.score))).padStart(SCORE_DIGITS, '0')}`);
     this.nameText.setText(data.levelName.toUpperCase());
 
     for (const e of this.edges) e.setAlpha(data.glowOn ? LAYOUT.edgeAlpha : 0);
+  }
+
+  /** Hati pecah saat nyawa berkurang: kilat lalu berubah jadi hati kosong. */
+  private breakHeart(heart: Phaser.GameObjects.Image): void {
+    heart.setFrame('empty').setTintFill(colorOf(PALETTE[13]));
+    this.tweens.add({
+      targets: heart,
+      scale: { from: 1.35, to: 1 },
+      duration: 240,
+      ease: 'Back.easeOut',
+    });
+    this.time.delayedCall(90, () => {
+      if (heart.active) heart.clearTint();
+    });
   }
 }

@@ -5,9 +5,11 @@ import { LEVELS } from '../levels';
 import { parseLevel, type LevelData, type ParsedLevel } from '../levels/schema';
 import { colorOf, PALETTE } from '../palette';
 import { BGM_FILES, createAudioBus, type AudioBus, type BgmName } from '../systems/AudioBus';
-import { collectSpore, defeatBoss, portalOpen, shadeKill, stompEnemy } from '../systems/Collectibles';
+import { collectSpore, defeatBoss, portalOpen, stompEnemy } from '../systems/Collectibles';
 import { Boss, Moth, MovingPlatform, Slime } from '../systems/Enemy';
-import { shadeTimer, shouldStomp } from '../systems/encounterLogic';
+import { playEnemyDeath, playPlayerDeath } from '../systems/deathFx';
+import type { PlayerDeathCause } from '../systems/deathPlan';
+import { shouldStomp } from '../systems/encounterLogic';
 import { applyRevealTile, Glow } from '../systems/Glow';
 import { centerCamera, DEFAULT_DEADZONE, followCamera } from '../systems/cameraFollow';
 import { InputMap, keyboardSource } from '../systems/InputMap';
@@ -43,7 +45,10 @@ export class Game extends Phaser.Scene {
   private checkpointPoint: { x: number; y: number } | null = null;
   private invulnUntil = 0;
   private dead = false;
+  private gameOverPending = false;
   private respawnAt = 0;
+  /** Jejak kematian musuh/pemain untuk verifikasi otomatis. */
+  private deathLog: string[] = [];
   private cleared = false;
   private clearAt = 0;
   private worldH = 0;
@@ -75,7 +80,9 @@ export class Game extends Phaser.Scene {
     this.checkpointPoint = null;
     this.invulnUntil = 0;
     this.dead = false;
+    this.gameOverPending = false;
     this.respawnAt = 0;
+    this.deathLog = [];
     this.cleared = false;
     this.clearAt = 0;
     this.worldH = 0;
@@ -133,7 +140,10 @@ export class Game extends Phaser.Scene {
 
     if (this.dead) {
       this.player.update(delta, this.inputMap, false);
-      if (now >= this.respawnAt) this.doRespawn();
+      if (now >= this.respawnAt) {
+        if (this.gameOverPending) this.finishGameOver();
+        else this.doRespawn();
+      }
       return;
     }
 
@@ -352,43 +362,37 @@ export class Game extends Phaser.Scene {
     if (!this.player || !this.glow) return;
     const body = this.player.sprite.body as Phaser.Physics.Arcade.Body;
 
-    const handle = (sprite: Phaser.Physics.Arcade.Sprite, shadeMs: number, onShade: () => void): number => {
-      const inLight = this.glow!.active && this.glow!.lightsEntity({ x: sprite.x, y: sprite.y });
-      const timer = shadeTimer(shadeMs, inLight, dtMs);
-      if (timer.hit) {
-        onShade();
-        return 0;
-      }
-      if (!sprite.active) return shadeMs;
-      if (this.physics.overlap(this.player!.sprite, sprite)) {
-        const enemyTop = (sprite.body as Phaser.Physics.Arcade.Body).top;
-        if (shouldStomp(this.player!.motion.vy, this.prevBottom, enemyTop, body.bottom)) {
-          this.stomp(sprite);
-          return 0;
-        }
-        this.takeHit();
-      }
-      return timer.ms;
+    const stomped = (sprite: Phaser.Physics.Arcade.Sprite): boolean => {
+      const enemyTop = (sprite.body as Phaser.Physics.Arcade.Body).top;
+      return shouldStomp(this.player!.motion.vy, this.prevBottom, enemyTop, body.bottom);
     };
 
+    // Cahaya lentera tidak membunuh: musuh mengkeret/membeku saat tersinari, dan
+    // hanya injakan dari atas yang mengalahkan mereka.
     for (const slime of this.slimes) {
       if (!slime.alive) continue;
-      slime.update(dtMs);
-      slime.shadeMs = handle(slime.sprite, slime.shadeMs, () => {
-        slime.sprite.destroy();
-        this.run = shadeKill(this.run);
-        this.audio.play('stomp');
-      });
+      const lit = this.glow.active && this.glow.lightsEntity({ x: slime.sprite.x, y: slime.sprite.y });
+      slime.update(dtMs, lit);
+      if (!this.physics.overlap(this.player.sprite, slime.sprite)) continue;
+      if (stomped(slime.sprite)) {
+        slime.dying = true;
+        this.onEnemyStomped('slime', slime.sprite);
+      } else {
+        this.takeHit('hit');
+      }
     }
 
     for (const moth of this.moths) {
       if (!moth.alive) continue;
-      moth.update(dtMs);
-      moth.shadeMs = handle(moth.sprite, moth.shadeMs, () => {
-        moth.sprite.destroy();
-        this.run = shadeKill(this.run);
-        this.audio.play('stomp');
-      });
+      const lit = this.glow.active && this.glow.lightsEntity({ x: moth.sprite.x, y: moth.sprite.y });
+      moth.update(dtMs, lit);
+      if (!this.physics.overlap(this.player.sprite, moth.sprite)) continue;
+      if (stomped(moth.sprite)) {
+        moth.dying = true;
+        this.onEnemyStomped('moth', moth.sprite);
+      } else {
+        this.takeHit('hit');
+      }
     }
 
     if (this.boss && !this.boss.dead) {
@@ -396,24 +400,40 @@ export class Game extends Phaser.Scene {
       const lit = this.glow.active && this.glow.lightsEntity({ x: b.x, y: b.y });
       const awake = Math.abs(b.x - this.player.sprite.x) < BOSS_AWAKE_PX;
       const step = this.boss.update(dtMs, lit, awake);
-      if (step.hit) this.audio.play('boss_hit');
-      if (step.died) {
-        b.destroy();
-        this.run = defeatBoss(this.run);
-        for (const shot of this.shots) if (shot.active) shot.destroy();
-        this.shots = [];
-      }
       if (step.shot) this.fireBossShot(b);
-      if (!this.boss.dead && this.physics.overlap(this.player.sprite, b)) this.takeHit();
+      if (this.physics.overlap(this.player.sprite, b)) {
+        if (this.boss.vulnerable && stomped(b)) {
+          const res = this.boss.stomp();
+          if (res.hit) {
+            this.player.motion = { ...this.player.motion, vy: -TUNING.stompBounce };
+            this.audio.play('boss_hit');
+            if (res.died) this.onBossStomped();
+          }
+        } else if (this.boss.vulnerable) {
+          this.takeHit('hit');
+        }
+      }
     }
   }
 
-  private stomp(sprite: Phaser.Physics.Arcade.Sprite): void {
+  /** Musuh diinjak: skor, pantulan, dan animasi mati sesuai jenisnya. */
+  private onEnemyStomped(kind: 'slime' | 'moth', sprite: Phaser.Physics.Arcade.Sprite): void {
     if (!this.player) return;
-    sprite.destroy();
+    playEnemyDeath(this, kind, sprite);
+    this.deathLog.push(kind);
     this.player.motion = { ...this.player.motion, vy: -TUNING.stompBounce };
     this.run = stompEnemy(this.run);
     this.audio.play('stomp');
+  }
+
+  /** Boss diinjak untuk terakhir kali: skor, peluru hilang, animasi runtuh. */
+  private onBossStomped(): void {
+    if (!this.boss) return;
+    playEnemyDeath(this, 'boss', this.boss.sprite);
+    this.deathLog.push('boss');
+    this.run = defeatBoss(this.run);
+    for (const shot of this.shots) if (shot.active) shot.destroy();
+    this.shots = [];
   }
 
   private fireBossShot(from: Phaser.Physics.Arcade.Sprite): void {
@@ -460,7 +480,7 @@ export class Game extends Phaser.Scene {
 
   private checkFall(): void {
     if (!this.player) return;
-    if (this.player.sprite.y > this.worldH + FALL.killPx) this.takeHit(true);
+    if (this.player.sprite.y > this.worldH + FALL.killPx) this.takeHit('fall', true);
   }
 
   private cameraWorld(): { w: number; h: number } {
@@ -498,27 +518,47 @@ export class Game extends Phaser.Scene {
     cam.scrollY = next.y;
   }
 
-  private takeHit(force = false): void {
+  private takeHit(cause: PlayerDeathCause = 'hit', force = false): void {
     if (this.dead || this.cleared || !this.player) return;
     const now = this.time.now;
     if (!force && now < this.invulnUntil) return;
 
     const res = hit(this.run);
     this.run = res.state;
-    this.cameras.main.shake(80, 0.006);
+    this.cameras.main.shake(cause === 'fall' ? 120 : 80, 0.006);
 
     if (res.gameOver) {
+      this.dead = true;
+      this.gameOverPending = true;
+      this.respawnAt = now + TUNING.gameOverDelayMs;
       this.audio.play('death');
-      this.audio.stopAll();
-      this.scene.start('GameOver', { level: this.level, score: this.run.score });
+      this.startPlayerDeath('gameover');
       return;
     }
 
     this.audio.play('hurt');
     this.dead = true;
     this.respawnAt = now + TUNING.respawnDelayMs;
-    this.player.sprite.setAlpha(0.35);
-    this.player.motion = { ...this.player.motion, vx: 0, vy: 0 };
+    this.startPlayerDeath(cause);
+  }
+
+  /** Pasang animasi mati pemain lalu terapkan knockback sesuai penyebabnya. */
+  private startPlayerDeath(cause: PlayerDeathCause): void {
+    if (!this.player) return;
+    this.deathLog.push(`p:${cause}`);
+    this.player.beginDeath();
+    const plan = playPlayerDeath(this, this.player.sprite, cause);
+    const dir = this.player.sprite.flipX ? 1 : -1;
+    this.player.motion = {
+      ...this.player.motion,
+      vx: cause === 'fall' ? this.player.motion.vx : dir * plan.knockbackVx,
+      vy: cause === 'fall' ? this.player.motion.vy : plan.knockbackVy,
+    };
+  }
+
+  private finishGameOver(): void {
+    this.audio.stopAll();
+    this.scene.start('GameOver', { level: this.level, score: this.run.score });
   }
 
   private doRespawn(): void {
@@ -527,6 +567,7 @@ export class Game extends Phaser.Scene {
     this.player.respawn(p.x, p.y);
     this.snapCamera();
     this.dead = false;
+    this.gameOverPending = false;
     this.run = { ...this.run, dead: false };
     this.invulnUntil = this.time.now + TUNING.invulnMs;
     this.player.sprite.setAlpha(1);
@@ -595,8 +636,11 @@ export class Game extends Phaser.Scene {
         cleared: this.cleared,
         hasCheckpoint: this.checkpointPoint !== null,
         enemies: this.slimes.filter((s) => s.alive).length + this.moths.filter((m) => m.alive).length,
+        dying: this.slimes.filter((s) => s.sprite.active && s.dying).length + this.moths.filter((m) => m.sprite.active && m.dying).length,
+        deaths: [...this.deathLog],
         bossHits: this.boss ? this.boss.hits : null,
         bossAlive: this.hasBoss ? !!this.boss && !this.boss.dead : null,
+        bossStunned: this.boss ? this.boss.stunned : null,
         shots: this.shots.filter((s) => s.active).map((s) => ({ x: s.x, y: s.y })),
         energy: this.glow ? Math.round(this.glow.state.energy * 100) / 100 : null,
         glowOn: this.glow ? this.glow.active : false,

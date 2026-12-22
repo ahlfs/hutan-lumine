@@ -213,6 +213,11 @@ export function spawnEntities(
         const boss = scene.physics.add.sprite(cx, bottomAlignedY(e.y, 48), 'boss', 'idle_0');
         boss.setDepth(2).setImmovable(true);
         noGravity(boss);
+        // Hitbox badan (punggung berlumut) 40x30 di bagian bawah sprite: tanduk di atas
+        // dekoratif, dan garis atas badan (32 px di atas tanah) terjangkau loncatan pemain.
+        const body = boss.body as Phaser.Physics.Arcade.Body;
+        body.setSize(40, 30, false);
+        body.setOffset(4, 16);
         boss.play('boss_idle');
         spawned.boss = boss;
         break;

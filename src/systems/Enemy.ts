@@ -1,15 +1,21 @@
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 import { TUNING } from '../config';
-import { chargeTimer } from './encounterLogic';
 
 const SLIME = { speed: 40, range: 48 } as const;
 const MOTH = { speed: 30, range: 64, bobAmp: 12, bobFreq: 2 } as const;
 const PLATFORM_SPEED = 40;
+/** Lama boss memakai frame hurt setelah diinjak (sebelum kembali ke idle). */
+const BOSS_HURT_MS = 520;
 
-/** Musuh darat: patroli bolak-balik pada jarak tetap dari titik spawn. */
+/**
+ * Musuh darat: patroli bolak-balik pada jarak tetap dari titik spawn.
+ * Saat terkena cahaya ia mengkeret ketakutan (berhenti, mata terpejam) — cahaya
+ * tidak membunuhnya; itu tugas injakan dari atas.
+ */
 export class Slime {
   dir = 1;
-  shadeMs = 0;
+  dying = false;
+  private cowering = false;
   private readonly homeX: number;
 
   constructor(readonly sprite: Phaser.Physics.Arcade.Sprite) {
@@ -17,12 +23,24 @@ export class Slime {
   }
 
   get alive(): boolean {
-    return this.sprite.active;
+    return this.sprite.active && !this.dying;
   }
 
-  update(dtMs: number): void {
-    if (!this.sprite.active) return;
+  update(dtMs: number, inLight = false): void {
+    if (!this.alive) return;
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
+    if (inLight) {
+      body.setVelocityX(0);
+      if (!this.cowering) {
+        this.cowering = true;
+        this.sprite.play('slime_cower', true);
+      }
+      return;
+    }
+    if (this.cowering) {
+      this.cowering = false;
+      this.sprite.play('slime_walk', true);
+    }
     if (this.sprite.x >= this.homeX + SLIME.range) this.dir = -1;
     else if (this.sprite.x <= this.homeX - SLIME.range) this.dir = 1;
     body.setVelocityX(this.dir * SLIME.speed);
@@ -33,7 +51,8 @@ export class Slime {
 
 /** Musuh terbang: x berayun linear-bolak-balik, y berayun sinus. Body.moves = false. */
 export class Moth {
-  shadeMs = 0;
+  dying = false;
+  private cowering = false;
   private t = 0;
   private readonly homeX: number;
   private readonly homeY: number;
@@ -45,11 +64,23 @@ export class Moth {
   }
 
   get alive(): boolean {
-    return this.sprite.active;
+    return this.sprite.active && !this.dying;
   }
 
-  update(dtMs: number): void {
-    if (!this.sprite.active) return;
+  update(dtMs: number, inLight = false): void {
+    if (!this.alive) return;
+    if (inLight) {
+      // Silau cahaya: berhenti mengepak di tempat (membeku), tidak bisa mengejar.
+      if (!this.cowering) {
+        this.cowering = true;
+        this.sprite.anims.pause();
+      }
+      return;
+    }
+    if (this.cowering) {
+      this.cowering = false;
+      this.sprite.anims.resume();
+    }
     this.t += dtMs / 1000;
     const x = this.homeX + Math.sin(this.t * (MOTH.speed / MOTH.range)) * MOTH.range;
     const y = this.homeY + Math.sin(this.t * MOTH.bobFreq) * MOTH.bobAmp;
@@ -59,49 +90,80 @@ export class Moth {
 }
 
 export interface BossStep {
-  hit: boolean;
   shot: boolean;
-  died: boolean;
+  stunned: boolean;
 }
 
-/** Mini-boss: butuh `bossHits` hit glow (masing-masing `bossHitMs` kumulatif dalam cahaya). */
+/**
+ * Mini-boss: penjaga hutan.
+ * - Terkena cahaya lentera → terpaku (tidak menembak, frame mata-X). Cahaya tidak
+ *   melukainya.
+ * - Dikalahkan dengan menginjak punggungnya `bossHits` kali; tiap injakan memberi
+ *   jeda kebal `bossStompInvulnMs` supaya satu pantulan tidak dihitung dua kali.
+ */
 export class Boss {
   hits = 0;
   dead = false;
-  private chargeMs = 0;
-  private cooldownMs = TUNING.bossShotCooldownMs;
+  stunned = false;
+  private cooldownMs: number = TUNING.bossShotCooldownMs;
+  private invulnMs = 0;
+  private hurtMs = 0;
 
   constructor(readonly sprite: Phaser.Physics.Arcade.Sprite) {
     (sprite.body as Phaser.Physics.Arcade.Body).moves = false;
+    sprite.play('boss_idle');
+  }
+
+  /** Boleh diinjak sekarang? */
+  get vulnerable(): boolean {
+    return !this.dead && this.invulnMs <= 0;
   }
 
   /** `awake`: pemain sudah masuk jangkauan arena; sebelum itu boss diam (tidak menembak). */
   update(dtMs: number, inLight: boolean, awake = true): BossStep {
-    const step: BossStep = { hit: false, shot: false, died: false };
-    if (this.dead || !awake) return step;
+    const step: BossStep = { shot: false, stunned: false };
+    if (this.dead) return step;
+
+    this.invulnMs = Math.max(0, this.invulnMs - dtMs);
+    this.hurtMs = Math.max(0, this.hurtMs - dtMs);
+    const lit = awake && inLight;
+    const wasStunned = this.stunned;
+    this.stunned = lit;
+    step.stunned = lit;
+
+    if (!awake) return step;
+
+    if (lit) {
+      if (!wasStunned) this.sprite.play('boss_hurt', true);
+      return step;
+    }
+
+    if (this.hurtMs > 0) return step;
+    if (wasStunned && this.sprite.anims.getName() !== 'boss_idle') {
+      this.sprite.play('boss_idle', true);
+    }
 
     this.cooldownMs -= dtMs;
     if (this.cooldownMs <= 0) {
       this.cooldownMs = TUNING.bossShotCooldownMs;
       step.shot = true;
     }
-
-    if (inLight) {
-      const r = chargeTimer(this.chargeMs, true, dtMs, TUNING.bossHitMs);
-      this.chargeMs = r.ms;
-      if (r.hit) {
-        this.chargeMs = 0;
-        this.hits++;
-        step.hit = true;
-        if (this.hits >= TUNING.bossHits) {
-          this.dead = true;
-          step.died = true;
-        } else {
-          this.sprite.play('boss_hurt', true);
-        }
-      }
-    }
     return step;
+  }
+
+  /** Dipanggil saat pemain menginjak punggung boss. */
+  stomp(): { hit: boolean; died: boolean } {
+    if (!this.vulnerable) return { hit: false, died: false };
+    this.hits++;
+    this.invulnMs = TUNING.bossStompInvulnMs;
+    if (this.hits >= TUNING.bossHits) {
+      this.dead = true;
+      return { hit: true, died: true };
+    }
+    this.hurtMs = BOSS_HURT_MS;
+    this.cooldownMs = Math.max(this.cooldownMs, 900);
+    this.sprite.play('boss_hurt', true);
+    return { hit: true, died: false };
   }
 }
 

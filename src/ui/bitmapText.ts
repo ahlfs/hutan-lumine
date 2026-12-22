@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { colorOf, PALETTE } from '../palette';
 
 export const FONT_KEY = 'lumina_font';
 export const FONT_JSON_KEY = 'lumina_font_json';
@@ -62,4 +63,45 @@ export function addBitmapText(
   // BitmapText menskalakan glyphDengan fontSize / fontData.size, dan fontData.size = cellW.
   const fontSize = (size * cellW) / cellH;
   return scene.add.bitmapText(x, y, FONT_KEY, text, fontSize);
+}
+
+export interface ShadowTextOpts {
+  dx?: number;
+  dy?: number;
+  shadow?: string;
+  color?: string;
+  origin?: [number, number];
+  depth?: number;
+}
+
+export interface ShadowText {
+  root: Phaser.GameObjects.Container;
+  text: Phaser.GameObjects.BitmapText;
+  shadow: Phaser.GameObjects.BitmapText;
+}
+
+/**
+ * BitmapText dengan bayangan offset 1-2 px. BitmapText Phaser tidak punya setShadow,
+ * jadi bayangan dibuat sebagai BitmapText kedua di dalam container yang sama.
+ * `root` yang ditween/dipindah/diberi depth; `text` untuk setText/setTint.
+ */
+export function addShadowText(
+  scene: Phaser.Scene,
+  x: number,
+  y: number,
+  value: string,
+  size: number = FONT_DEFAULT_SIZE,
+  opts: ShadowTextOpts = {},
+): ShadowText {
+  const [ox, oy] = opts.origin ?? [0, 0];
+  const root = scene.add.container(x, y);
+  const shadow = addBitmapText(scene, opts.dx ?? 1, opts.dy ?? 1, value, size)
+    .setOrigin(ox, oy)
+    .setTint(colorOf(opts.shadow ?? PALETTE[0]));
+  const text = addBitmapText(scene, 0, 0, value, size)
+    .setOrigin(ox, oy)
+    .setTint(colorOf(opts.color ?? PALETTE[10]));
+  root.add([shadow, text]);
+  if (opts.depth !== undefined) root.setDepth(opts.depth);
+  return { root, text, shadow };
 }

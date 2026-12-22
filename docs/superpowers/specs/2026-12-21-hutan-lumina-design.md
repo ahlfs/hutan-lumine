@@ -239,3 +239,17 @@ game di 480x270 (diperbesar 2x) untuk cek readability.
 
 TypeScript dipilih; domain `lumina.ahlulfirdaus.cv`; viewport 480x270, tile 16, hero 32x32;
 semua keputusan 1-10 di `decisions.md` berlaku.
+
+## 13. Revisi pasca-playtest (2026-12-22)
+
+- **Hero** — diganti "Penjelajah Lentera" (anak berjubah daun bertongkat lentera). Sumber cahaya di ujung tongkat dan mengikuti arah hadap; glow memakai cincin erase bertingkat sehingga gua tetap gelap dengan lingkaran kecil di sekitar lentera.
+- **Ruang gelap** — darkZone dibingkai gua batu (atap + dinding) alih-alih kotak gelap di hutan terbuka. Checkpoint memakai label `CHECKPOINT` + panah di atasnya, memudar setelah aktif.
+- **Cahaya tidak membunuh** — musuh yang tersinari mengkeret (slime berhenti + frame `cower`, moth membeku) dan boss terpaku (`boss_hurt`) tanpa menembak. Semua kematian lewat injakan dari atas: slime/moth 1x, boss 3x (`bossHits`) dengan jeda kebal 340 ms. Boss memakai hitbox punggung 40x30 di bawah tanduk (baris 16..46 frame) supaya garis injak 32 px di atas tanah terjangkau loncatan (apex ±44 px). Skor `shade` dihapus.
+- **Nyawa** — ikon hati piksel (`heart` frame `full`/`empty`) di HUD; hati pecah (kilat pink + pop) saat nyawa berkurang.
+- **Animasi mati** — sesuai penyebab, direncanakan di `src/systems/deathPlan.ts` (diuji vitest) dan dijalankan `deathFx.ts`:
+  - slime diinjak → kilat putih, gepeng (scaleX 1.45 / scaleY 0.18), partikel, pudar;
+  - moth diinjak → kilat, berputar dan melayang jatuh;
+  - boss diinjak 3x → goyang, kilat, runtuh (1.15 s);
+  - pemain: `hit` terpental kecil lalu pudar (0.52 s), `fall` berputar jatuh + pudar (0.46 s), `gameover` terpental lalu rebah lebih lama (0.9 s, `TUNING.gameOverDelayMs`).
+- **Layar menu** — Preload dua fase (lentera prosedural + bar progres + tips acak), Title (parallax bergerak + drift sinus, kunang-kunang, halo judul, kartu level berbingkai, panah seleksi, entrance stagger, fade masuk/keluar), Pause/GameOver/LevelClear (panel piksel, vignette, partikel, reveal bertahap). Tekstur efek procedual dibuat runtime (`src/ui/fx.ts`): `fx_halo`, `fx_dot`, `fx_pixel` (3x3), `fx_vignette`, `fx_shade`.
+- **Aset tambahan** — `heart.png` (2 frame 16x16), hero `die_0`/`die_1`, slime `cower_0`/`cower_1`; generator programatik + validasi palet tetap lulus.

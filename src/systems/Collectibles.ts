@@ -15,10 +15,6 @@ export function stompEnemy(run: RunState): RunState {
   return addScore(run, SCORE.stomp);
 }
 
-export function shadeKill(run: RunState): RunState {
-  return addScore(run, SCORE.shade);
-}
-
 export function defeatBoss(run: RunState): RunState {
   return addScore(run, SCORE.boss);
 }

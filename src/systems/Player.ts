@@ -25,6 +25,8 @@ export class Player {
   readonly sprite: Phaser.Physics.Arcade.Sprite;
   motion: MotionState = createMotion();
   glowing = false;
+  /** Sedang menjalani animasi mati; updateAnimation tidak boleh menimpa frame mayat. */
+  dying = false;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -64,18 +66,31 @@ export class Player {
     );
     body.setVelocity(this.motion.vx, this.motion.vy);
 
-    if (this.motion.vx > MOVE_EPS) this.sprite.setFlipX(false);
-    else if (this.motion.vx < -MOVE_EPS) this.sprite.setFlipX(true);
+    if (!this.dying) {
+      if (this.motion.vx > MOVE_EPS) this.sprite.setFlipX(false);
+      else if (this.motion.vx < -MOVE_EPS) this.sprite.setFlipX(true);
+    }
 
     this.updateAnimation(grounded);
   }
 
+  /** Mulai animasi mati: hentikan animasi jalan/lompat supaya frame die_* bertahan. */
+  beginDeath(): void {
+    this.dying = true;
+    this.sprite.anims.stop();
+  }
+
   respawn(x: number, y: number): void {
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
+    this.scene.tweens.killTweensOf(this.sprite);
     body.reset(x, y);
     this.motion = createMotion();
+    this.dying = false;
     this.sprite.setVelocity(0, 0);
     this.sprite.setFlipX(false);
+    this.sprite.setAngle(0);
+    this.sprite.setScale(1);
+    this.sprite.setVisible(true);
     this.sprite.setAlpha(1);
     this.sprite.play('idle', true);
   }
@@ -118,6 +133,7 @@ export class Player {
   }
 
   private updateAnimation(grounded: boolean): void {
+    if (this.dying) return;
     if (!grounded) {
       if (this.motion.vy < 0) this.sprite.play('jump', true);
       else this.sprite.play('fall', true);

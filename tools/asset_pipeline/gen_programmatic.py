@@ -213,6 +213,7 @@ def gen_hero() -> tuple[Canvas, dict]:
         "idle_0", "idle_1", "idle_2", "idle_3",
         "run_0", "run_1", "run_2", "run_3", "run_4", "run_5",
         "jump_0", "jump_1", "fall_0", "hurt_0", "glow_0", "glow_1",
+        "die_0", "die_1",
     ]
     poses: dict[str, dict] = {}
     # idle: gentle 1px bob, cloak sway, lantern glass breathing via bright flag
@@ -243,9 +244,12 @@ def gen_hero() -> tuple[Canvas, dict]:
     # glow: lantern flares, staff raised, sparkles around the glass
     poses["glow_0"] = dict(dy=0, sway=0.3, staff_raise=1, arm=-1, bright=True, sparkles=4)
     poses["glow_1"] = dict(dy=-1, sway=0.6, staff_raise=1, arm=-1, bright=True, sparkles=8)
+    # die: recoil (impact flash magenta, eyes shut) lalu lunglai (warna asli, kepala menunduk)
+    poses["die_0"] = dict(dy=0, sway=1.4, eyes="shut", hurt=True, arm=2, lean=-1)
+    poses["die_1"] = dict(dy=2, sway=2.0, eyes="shut", arm=3, lean=0)
 
     cols = 8
-    sheet = Canvas(cols * 32, 2 * 32)
+    sheet = Canvas(cols * 32, 3 * 32)
     for i, name in enumerate(frames):
         frame = draw_hero(poses[name])
         sheet.blit(frame, (i % cols) * 32, (i // cols) * 32)
@@ -256,7 +260,7 @@ def gen_hero() -> tuple[Canvas, dict]:
 # 24x24, 4 walk frames. Dark magenta gelatin with a brighter top-left rim and cream eyes.
 
 
-def draw_slime(rx: float, ry: float, cy: float) -> Canvas:
+def draw_slime(rx: float, ry: float, cy: float, cower: bool = False) -> Canvas:
     c = Canvas(24, 24)
     cx = 12.0
     body = c.ellipse_mask(cx, cy, rx, ry)
@@ -269,30 +273,48 @@ def draw_slime(rx: float, ry: float, cy: float) -> Canvas:
     c.px(shx, shy - 1, PINK)
 
     ey = cy - 1.0
-    for ex in (cx - 3.5, cx + 3.5):
-        eye = c.ellipse_mask(ex, ey, 1.6, 2.05) & body
-        c.paint(eye, CREAM)
-        # pupil 1x2 on the inner column of each eye
-        px = int(ex + 1) if ex < cx else int(ex - 1)
-        c.rect(px, int(round(ey + 0.5)), 1, 2, INK)
-    # tiny smile
-    c.px(int(cx - 1), int(round(ey + 3.2)), INK)
-    c.px(int(cx), int(round(ey + 3.2)), INK)
+    if cower:
+        # Mengkeret ketakutan: mata terpejam (garis CREAM di rongga gelap), mulut melengkung
+        # ke bawah, dan tetes keringat CYAN di pelipis.
+        eyi = int(round(ey))
+        for ex in (cx - 3.5, cx + 3.5):
+            exi = int(round(ex))
+            socket = c.ellipse_mask(ex, ey, 1.9, 1.7) & body
+            c.paint(socket, NIGHT)
+            c.hline(exi - 1, exi + 1, eyi, CREAM)
+        my = int(round(ey + 3.2))
+        c.hline(int(cx) - 1, int(cx), my, INK)
+        c.px(int(cx) - 2, my - 1, INK)
+        c.px(int(cx) + 1, my - 1, INK)
+        c.px(cx + rx - 2.4, cy - ry + 1.0, CYAN)
+    else:
+        for ex in (cx - 3.5, cx + 3.5):
+            eye = c.ellipse_mask(ex, ey, 1.6, 2.05) & body
+            c.paint(eye, CREAM)
+            # pupil 1x2 on the inner column of each eye
+            px = int(ex + 1) if ex < cx else int(ex - 1)
+            c.rect(px, int(round(ey + 0.5)), 1, 2, INK)
+        # tiny smile
+        c.px(int(cx - 1), int(round(ey + 3.2)), INK)
+        c.px(int(cx), int(round(ey + 3.2)), INK)
     c.outline(INK)
     return c
 
 
 def gen_slime() -> tuple[Canvas, dict]:
-    frames = ["walk_0", "walk_1", "walk_2", "walk_3"]
+    frames = ["walk_0", "walk_1", "walk_2", "walk_3", "cower_0", "cower_1"]
     shapes = [
         (8.0, 5.4, 16.8),   # squat
         (7.3, 6.4, 15.8),   # tall stretch (hop)
         (8.3, 5.0, 17.2),   # wide squash
         (7.7, 5.9, 16.4),   # mid
     ]
-    sheet = Canvas(24 * 4, 24)
+    cower_shapes = [(9.0, 4.0, 18.2), (8.6, 4.4, 17.8)]
+    sheet = Canvas(24 * len(frames), 24)
     for i, (rx, ry, cy) in enumerate(shapes):
         sheet.blit(draw_slime(rx, ry, cy), i * 24, 0)
+    for j, (rx, ry, cy) in enumerate(cower_shapes):
+        sheet.blit(draw_slime(rx, ry, cy, cower=True), (4 + j) * 24, 0)
     return sheet, grid_frames(sheet.w, sheet.h, 24, 24, frames)
 
 
@@ -669,6 +691,52 @@ def gen_checkpoint() -> tuple[Canvas, dict]:
     for i, on in enumerate((False, True)):
         sheet.blit(draw_checkpoint(on), i * 16, 0)
     return sheet, grid_frames(sheet.w, sheet.h, 16, 32, frames)
+
+
+# =========================================================================== HEART (UI)
+# 16x16, 2 frames (full, empty). Ikon nyawa HUD — hati piksel, bukan sprite hero.
+
+HEART_ROWS = [
+    "..XXX....XXX..",
+    ".XXXXX..XXXXX.",
+    ".XXXXXXXXXXXX.",
+    "XXXXXXXXXXXXXX",
+    "XXXXXXXXXXXXXX",
+    ".XXXXXXXXXXXX.",
+    "..XXXXXXXXXX..",
+    "...XXXXXXXX...",
+    "....XXXXXX....",
+    ".....XXXX.....",
+    "......XX......",
+]
+
+
+def draw_heart(full: bool) -> Canvas:
+    c = Canvas(16, 16)
+    mask = np.zeros((16, 16), dtype=bool)
+    for row_i, row in enumerate(HEART_ROWS):
+        for col_i, ch in enumerate(row):
+            if ch == "X":
+                mask[row_i + 2, col_i + 1] = True
+    if full:
+        c.paint(mask, MAGENTA)
+        c.rim(mask, lit=PINK, shade=PLUM, lit_dir=(-1, -1), offset=1.8)
+        c.px(4, 4, CREAM)
+        c.px(5, 4, MIST)
+        c.px(11, 5, PINK)
+    else:
+        c.paint(mask, NIGHT)
+        c.rim(mask, lit=DUSK, shade=INK, lit_dir=(-1, -1), offset=1.8)
+    c.outline(INK if full else VIOLET)
+    return c
+
+
+def gen_heart() -> tuple[Canvas, dict]:
+    frames = ["full", "empty"]
+    sheet = Canvas(16 * 2, 16)
+    for i, full in enumerate((True, False)):
+        sheet.blit(draw_heart(full), i * 16, 0)
+    return sheet, grid_frames(sheet.w, sheet.h, 16, 16, frames)
 
 
 # =========================================================================== TILES
@@ -1322,13 +1390,14 @@ def gen_font() -> tuple[Canvas, dict]:
 
 SPRITE_SPECS = {
     # name: (frame_w, frame_h, expected_frame_count)
-    "hero": (32, 32, 16),
-    "slime": (24, 24, 4),
+    "hero": (32, 32, 18),
+    "slime": (24, 24, 6),
     "moth": (24, 24, 4),
     "spore": (16, 16, 4),
     "boss": (48, 48, 4),
     "portal": (32, 48, 4),
     "checkpoint": (16, 32, 2),
+    "heart": (16, 16, 2),
     "tiles": (16, 16, 10),
     "cave_wall": (32, 32, 1),
     "bg_far": (W_BG, H_BG, 1),
@@ -1338,13 +1407,14 @@ SPRITE_SPECS = {
 
 REQUIRED_FRAMES = {
     "hero": [f"idle_{i}" for i in range(4)] + [f"run_{i}" for i in range(6)]
-            + ["jump_0", "jump_1", "fall_0", "hurt_0", "glow_0", "glow_1"],
-    "slime": [f"walk_{i}" for i in range(4)],
+            + ["jump_0", "jump_1", "fall_0", "hurt_0", "glow_0", "glow_1", "die_0", "die_1"],
+    "slime": [f"walk_{i}" for i in range(4)] + ["cower_0", "cower_1"],
     "moth": [f"fly_{i}" for i in range(4)],
     "spore": [f"spin_{i}" for i in range(4)],
     "boss": ["idle_0", "idle_1", "hurt_0", "hurt_1"],
     "portal": [f"loop_{i}" for i in range(4)],
     "checkpoint": ["off", "on"],
+    "heart": ["full", "empty"],
     "tiles": ["ground_top", "ground_mid", "brick", "oneway", "reveal_solid", "reveal_silhouette",
               "thorn", "deco_1", "deco_2", "deco_3"],
     "cave_wall": ["cave_wall_0"],
@@ -1353,7 +1423,7 @@ REQUIRED_FRAMES = {
     "bg_near": ["bg_near_0"],
 }
 
-ATLAS_ORDER = ["hero", "slime", "moth", "spore", "boss", "portal", "checkpoint", "tiles",
+ATLAS_ORDER = ["hero", "slime", "moth", "spore", "boss", "portal", "checkpoint", "heart", "tiles",
                "cave_wall", "bg_far", "bg_mid", "bg_near"]
 
 
@@ -1381,6 +1451,8 @@ def build_all() -> dict:
     add_sprite("portal", sheet, frames)
     sheet, frames = gen_checkpoint()
     add_sprite("checkpoint", sheet, frames)
+    sheet, frames = gen_heart()
+    add_sprite("heart", sheet, frames)
 
     sheet, frames = gen_tiles()
     add_sprite("tiles", sheet, frames)

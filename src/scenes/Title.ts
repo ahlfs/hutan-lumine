@@ -6,48 +6,53 @@ import { exposeDebug } from '../debug';
 import { bestScore } from '../systems/records';
 import { InputMap, keyboardSource } from '../systems/InputMap';
 import { AudioBus, createAudioBus } from '../systems/AudioBus';
-import { addBitmapText } from '../ui/bitmapText';
+import { addShadowText } from '../ui/bitmapText';
+import { addFireflies, addHalo, addShade, addVignette, drawPanel, ensureFxTextures } from '../ui/fx';
 
 export const PROGRESS_KEY = 'hutan-lumina.progress.v1';
 export const MAX_LEVELS = 3;
 const DEFAULT_LEVEL_NAMES = ['Hutan Tepi', 'Gua Lumut', 'Jantung Hutan'];
 
 const LAYOUT = {
-  titleY: 20,
+  titleY: 12,
   titleSize: 24,
-  subtitleY: 56,
+  subtitleY: 44,
   subtitleSize: 8,
-  heroX: 416,
-  heroY: 62,
+  heroX: 412,
+  heroY: 84,
   heroScale: 2,
-  glowRadius: 30,
+  lanternX: 425,
+  lanternY: 64,
   cardCentersX: [88, 240, 392],
-  cardY: 132,
-  cardW: 136,
+  cardY: 155,
+  cardW: 132,
   cardH: 60,
-  nameOffsetY: -18,
-  infoOffsetY: 2,
+  nameOffsetY: -21,
+  infoOffsetY: 1,
   nameSize: 8,
   infoSize: 8,
-  buttonY: 190,
-  buttonW: 108,
-  buttonH: 22,
+  buttonY: 206,
+  buttonW: 120,
+  buttonH: 24,
   buttonTextSize: 8,
-  hintY: 212,
+  hintY: 228,
   hintSize: 8,
-  creditY: 240,
-  creditLineGap: 12,
+  creditY: 242,
+  creditLineGap: 11,
   creditSize: 8,
-  scrollFar: 0.004,
-  scrollMid: 0.008,
-  scrollNear: 0.014,
+  scrollFar: 0.006,
+  scrollMid: 0.012,
+  scrollNear: 0.022,
 } as const;
 
 interface LevelCard {
   level: number;
-  bg: Phaser.GameObjects.Rectangle;
+  root: Phaser.GameObjects.Container;
+  glow: Phaser.GameObjects.Image;
+  bg: Phaser.GameObjects.Graphics;
   name: Phaser.GameObjects.BitmapText;
   info: Phaser.GameObjects.BitmapText;
+  arrow: Phaser.GameObjects.Graphics;
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -93,10 +98,16 @@ export class Title extends Phaser.Scene {
   private storage: Storage | null = null;
   private unlocked = 1;
   private selected = 1;
-  private startBg!: Phaser.GameObjects.Rectangle;
+  private starting = false;
+  private entranceDoneAt = 0;
   private bgFar!: Phaser.GameObjects.TileSprite;
   private bgMid!: Phaser.GameObjects.TileSprite;
   private bgNear!: Phaser.GameObjects.TileSprite;
+  private headerRoot!: Phaser.GameObjects.Container;
+  private buttonBg!: Phaser.GameObjects.Graphics;
+  private buttonRoot!: Phaser.GameObjects.Container;
+  private footerRoot!: Phaser.GameObjects.Container;
+  private heroRoot!: Phaser.GameObjects.Container;
 
   constructor() {
     super('Title');
@@ -109,17 +120,22 @@ export class Title extends Phaser.Scene {
     this.selected = 1;
     this.cards = [];
     this.best = new Map();
+    this.starting = false;
+    this.entranceDoneAt = 0;
 
+    ensureFxTextures(this);
     this.audio = createAudioBus(this);
     const kb = this.input.keyboard;
     this.inputMap = new InputMap(kb ? keyboardSource(kb) : null);
 
     this.buildBackground();
-    this.buildText();
+    this.buildHero();
+    this.buildHeader();
     this.buildCards();
     this.buildStartButton();
-    this.buildCredits();
+    this.buildFooter();
     this.refresh();
+    this.playEntrance();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.audio.stopAll();
@@ -130,24 +146,31 @@ export class Title extends Phaser.Scene {
     this.input.once('pointerdown', startMusic);
     kb?.once('keydown', startMusic);
 
+    this.cameras.main.fadeIn(280, 11, 10, 20);
+
     exposeDebug(() => ({
       sceneKey: 'Title',
       selected: this.selected,
       unlocked: this.unlocked,
       levels: this.levelNames.length,
+      transitioning: this.starting,
     }));
   }
 
   update(_time: number, delta: number): void {
+    this.audio.update(delta);
+    this.bgFar.tilePositionX += delta * LAYOUT.scrollFar;
+    this.bgMid.tilePositionX += delta * LAYOUT.scrollMid;
+    this.bgNear.tilePositionX += delta * LAYOUT.scrollNear;
+    const drift = Math.sin(this.time.now / 2600);
+    this.bgFar.tilePositionY = Math.round(drift * 3);
+    this.bgMid.tilePositionY = Math.round(drift * 2);
+
+    if (this.starting) return;
     this.inputMap.update();
     if (this.inputMap.leftPressed) this.moveSelection(-1);
     if (this.inputMap.rightPressed) this.moveSelection(1);
     if (this.inputMap.enterPressed || this.inputMap.jumpPressed) this.startSelected();
-
-    this.bgFar.tilePositionX += delta * LAYOUT.scrollFar;
-    this.bgMid.tilePositionX += delta * LAYOUT.scrollMid;
-    this.bgNear.tilePositionX += delta * LAYOUT.scrollNear;
-    this.audio.update(delta);
   }
 
   private safeStorage(): Storage | null {
@@ -174,90 +197,303 @@ export class Title extends Phaser.Scene {
   }
 
   private buildBackground(): void {
-    this.bgFar = this.add.tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_far', 'bg_far_0').setOrigin(0, 0).setAlpha(0.7);
-    this.bgMid = this.add.tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_mid', 'bg_mid_0').setOrigin(0, 0).setAlpha(0.85);
-    this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[0]), 0.35).setOrigin(0, 0);
-    this.bgNear = this.add.tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_near', 'bg_near_0').setOrigin(0, 0).setAlpha(0.7);
+    this.bgFar = this.add
+      .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_far', 'bg_far_0')
+      .setOrigin(0, 0)
+      .setDepth(-30)
+      .setAlpha(0.72);
+    this.bgMid = this.add
+      .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_mid', 'bg_mid_0')
+      .setOrigin(0, 0)
+      .setDepth(-29)
+      .setAlpha(0.9);
+    addShade(this, -28);
+    this.bgNear = this.add
+      .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_near', 'bg_near_0')
+      .setOrigin(0, 0)
+      .setDepth(-27)
+      .setAlpha(0.75);
 
-    this.add.circle(LAYOUT.heroX, LAYOUT.heroY, LAYOUT.glowRadius, colorOf(PALETTE[8]), 0.16);
-    this.add.circle(LAYOUT.heroX, LAYOUT.heroY, LAYOUT.glowRadius * 0.55, colorOf(PALETTE[9]), 0.12);
-    this.add
-      .sprite(LAYOUT.heroX, LAYOUT.heroY, 'hero', 'idle_0')
-      .setScale(LAYOUT.heroScale)
-      .play('idle');
+    addHalo(this, 240, 132, PALETTE[8], 6.5, 0.16, -26);
+    addFireflies(this, { depth: -25, frequency: 300, scale: 0.8, lifespan: [3200, 6400] });
+    addFireflies(this, { depth: -22, frequency: 620, scale: 0.6, x0: 0, x1: VIEW.w, y0: 110, y1: 260 });
+    addVignette(this, -21);
   }
 
-  private buildText(): void {
-    addBitmapText(this, VIEW.w / 2, LAYOUT.titleY, 'HUTAN LUMINA', LAYOUT.titleSize)
-      .setOrigin(0.5, 0)
-      .setTint(colorOf(PALETTE[10]));
-    addBitmapText(this, VIEW.w / 2, LAYOUT.subtitleY, 'PILIH LEVEL', LAYOUT.subtitleSize)
-      .setOrigin(0.5, 0)
-      .setTint(colorOf(PALETTE[9]));
+  private buildHero(): void {
+    this.heroRoot = this.add.container(LAYOUT.heroX, LAYOUT.heroY).setDepth(-10);
+
+    const halo = addHalo(this, 6.5 * LAYOUT.heroScale, -10 * LAYOUT.heroScale, PALETTE[8], 1.9, 0.5, 0);
+    this.tweens.add({
+      targets: halo,
+      scale: 2.4,
+      alpha: 0.85,
+      duration: 1100,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    const mound = this.add.graphics();
+    mound.fillStyle(colorOf(PALETTE[4]), 1);
+    mound.fillEllipse(0, 34, 62, 16);
+    mound.fillStyle(colorOf(PALETTE[5]), 1);
+    mound.fillEllipse(0, 31, 54, 12);
+    mound.fillStyle(colorOf(PALETTE[6]), 0.85);
+    mound.fillRect(-22, 27, 5, 1);
+    mound.fillRect(12, 28, 4, 1);
+    mound.fillRect(-4, 26, 3, 1);
+
+    const hero = this.add.sprite(0, 0, 'hero', 'idle_0').setScale(LAYOUT.heroScale).play('idle');
+    const haloFront = addHalo(this, 6.5 * LAYOUT.heroScale, -10 * LAYOUT.heroScale, PALETTE[9], 0.9, 0.55, 0);
+    this.tweens.add({
+      targets: haloFront,
+      alpha: 0.3,
+      scale: 0.7,
+      duration: 700,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    this.heroRoot.add([halo, mound, hero, haloFront]);
+
+    const spark = addFireflies(this, {
+      x0: LAYOUT.heroX - 16,
+      x1: LAYOUT.heroX + 22,
+      y0: LAYOUT.heroY - 44,
+      y1: LAYOUT.heroY + 10,
+      frequency: 520,
+      scale: 0.7,
+      lifespan: [1400, 2800],
+      speedY: [-12, -2],
+      depth: -9,
+    });
+    spark.setDepth(-9);
+  }
+
+  private buildHeader(): void {
+    const glow = addHalo(this, VIEW.w / 2, 28, PALETTE[8], 5.4, 0.2, 14);
+    glow.setScale(5.4, 1.9);
+    this.tweens.add({
+      targets: glow,
+      alpha: 0.34,
+      duration: 1600,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    const title = addShadowText(this, VIEW.w / 2, LAYOUT.titleY, 'HUTAN LUMINA', LAYOUT.titleSize, {
+      origin: [0.5, 0],
+      dx: 2,
+      dy: 2,
+      color: PALETTE[10],
+      shadow: PALETTE[0],
+      depth: 20,
+    });
+    this.headerRoot = title.root;
+    this.tweens.add({
+      targets: title.text,
+      alpha: 0.9,
+      duration: 1700,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    addShadowText(this, VIEW.w / 2, LAYOUT.subtitleY, '- PILIH LEVEL -', LAYOUT.subtitleSize, {
+      origin: [0.5, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[9],
+      shadow: PALETTE[0],
+      depth: 20,
+    });
   }
 
   private buildCards(): void {
     for (let i = 0; i < MAX_LEVELS; i++) {
       const level = i + 1;
       const x = LAYOUT.cardCentersX[i];
-      const bg = this.add
-        .rectangle(x, LAYOUT.cardY, LAYOUT.cardW, LAYOUT.cardH, colorOf(PALETTE[1]), 0.8)
-        .setStrokeStyle(2, colorOf(PALETTE[3]), 0.8);
-      const name = addBitmapText(
-        this,
-        x,
-        LAYOUT.cardY + LAYOUT.nameOffsetY,
-        `${level}. ${this.levelNames[i]}`,
-        LAYOUT.nameSize,
-      ).setOrigin(0.5, 0);
-      const info = addBitmapText(this, x, LAYOUT.cardY + LAYOUT.infoOffsetY, '', LAYOUT.infoSize).setOrigin(0.5, 0);
+      const root = this.add.container(x, LAYOUT.cardY).setDepth(18);
+
+      const glow = addHalo(this, 0, 0, PALETTE[8], 1, 0.16, 0);
+      glow.setScale(2.7, 1.9);
+      this.tweens.add({
+        targets: glow,
+        alpha: 0.3,
+        duration: 900,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+
+      const bg = this.add.graphics();
+      const arrow = this.add.graphics();
+      arrow.fillStyle(colorOf(PALETTE[14]), 1);
+      arrow.fillRect(-3, -3, 7, 1);
+      arrow.fillRect(-2, -2, 5, 1);
+      arrow.fillRect(-1, -1, 3, 1);
+      arrow.fillRect(0, 0, 1, 1);
+      arrow.setPosition(0, -LAYOUT.cardH / 2 - 6);
+      arrow.setVisible(false);
+      this.tweens.add({
+        targets: arrow,
+        y: -LAYOUT.cardH / 2 - 3,
+        duration: 520,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+
+      const name = addShadowText(this, 0, LAYOUT.nameOffsetY, `${level}. ${this.levelNames[i]}`, LAYOUT.nameSize, {
+        origin: [0.5, 0],
+        dx: 1,
+        dy: 1,
+        color: PALETTE[10],
+        shadow: PALETTE[0],
+      });
+      const info = addShadowText(this, 0, LAYOUT.infoOffsetY, '', LAYOUT.infoSize, {
+        origin: [0.5, 0],
+        dx: 1,
+        dy: 1,
+        color: PALETTE[9],
+        shadow: PALETTE[0],
+      });
 
       const zone = this.add
-        .zone(x, LAYOUT.cardY, LAYOUT.cardW, LAYOUT.cardH)
+        .zone(0, 0, LAYOUT.cardW, LAYOUT.cardH)
         .setInteractive({ useHandCursor: true });
       zone.on('pointerdown', () => this.select(level));
+      zone.on('pointerover', () => this.select(level));
 
-      this.cards.push({ level, bg, name, info });
+      root.add([glow, bg, arrow, name.root, info.root, zone]);
+      this.cards.push({ level, root, glow, bg, name: name.text, info: info.text, arrow });
     }
   }
 
   private buildStartButton(): void {
-    this.startBg = this.add
-      .rectangle(VIEW.w / 2, LAYOUT.buttonY, LAYOUT.buttonW, LAYOUT.buttonH, colorOf(PALETTE[1]), 0.9)
-      .setStrokeStyle(2, colorOf(PALETTE[8]), 1);
-    addBitmapText(this, VIEW.w / 2, LAYOUT.buttonY, 'MULAI', LAYOUT.buttonTextSize)
-      .setOrigin(0.5, 0.5)
-      .setTint(colorOf(PALETTE[10]));
+    this.buttonRoot = this.add.container(VIEW.w / 2, LAYOUT.buttonY).setDepth(22);
 
+    const glow = addHalo(this, 0, 0, PALETTE[8], 1, 0.28, 0);
+    glow.setScale(2.4, 0.75);
+    this.tweens.add({
+      targets: glow,
+      alpha: 0.55,
+      scaleX: 2.8,
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    this.buttonBg = this.add.graphics();
+    const label = addShadowText(this, 0, 0, 'MULAI', LAYOUT.buttonTextSize, {
+      origin: [0.5, 0.5],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[15],
+      shadow: PALETTE[0],
+    });
     const zone = this.add
-      .zone(VIEW.w / 2, LAYOUT.buttonY, LAYOUT.buttonW, LAYOUT.buttonH)
+      .zone(0, 0, LAYOUT.buttonW, LAYOUT.buttonH)
       .setInteractive({ useHandCursor: true });
-    zone.on('pointerover', () => this.startBg.setFillStyle(colorOf(PALETTE[2]), 0.95));
-    zone.on('pointerout', () => this.startBg.setFillStyle(colorOf(PALETTE[1]), 0.9));
+    zone.on('pointerover', () => this.drawButton(true));
+    zone.on('pointerout', () => this.drawButton(false));
     zone.on('pointerdown', () => this.startSelected());
 
-    addBitmapText(this, VIEW.w / 2, LAYOUT.hintY, 'ENTER / SPASI: MULAI  -  KIRI/KANAN: PILIH', LAYOUT.hintSize)
-      .setOrigin(0.5, 0)
-      .setTint(colorOf(PALETTE[9]));
+    this.buttonRoot.add([glow, this.buttonBg, label.root, zone]);
+    this.drawButton(false);
+
+    addShadowText(this, VIEW.w / 2, LAYOUT.hintY, 'ENTER / SPASI: MULAI  -  KIRI/KANAN: PILIH', LAYOUT.hintSize, {
+      origin: [0.5, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[9],
+      shadow: PALETTE[0],
+      depth: 20,
+    });
   }
 
-  private buildCredits(): void {
-    const y1 = LAYOUT.creditY;
-    const y2 = LAYOUT.creditY + LAYOUT.creditLineGap;
-    addBitmapText(this, VIEW.w / 2, y1, 'VISUAL: PROGRAMATIK + GOOGLE FLOW', LAYOUT.creditSize)
-      .setOrigin(0.5, 0)
-      .setTint(colorOf(PALETTE[6]));
-    addBitmapText(this, VIEW.w / 2, y2, 'AUDIO: SINTESIS LOKAL', LAYOUT.creditSize)
-      .setOrigin(0.5, 0)
-      .setTint(colorOf(PALETTE[6]));
+  private drawButton(hover: boolean): void {
+    drawPanel(this.buttonBg, 0, 0, LAYOUT.buttonW, LAYOUT.buttonH, {
+      fill: colorOf(hover ? PALETTE[3] : PALETTE[2]),
+      fillAlpha: hover ? 1 : 0.95,
+      border: colorOf(hover ? PALETTE[9] : PALETTE[8]),
+      accent: colorOf(hover ? PALETTE[10] : PALETTE[8]),
+      accentAlpha: hover ? 0.8 : 0.5,
+    });
+  }
+
+  private buildFooter(): void {
+    const lines = [
+      'VISUAL: PROGRAMATIK + GOOGLE FLOW',
+      'AUDIO: SINTESIS LOKAL',
+    ];
+    this.footerRoot = this.add.container(0, 0).setDepth(19);
+    lines.forEach((line, i) => {
+      const t = addShadowText(this, VIEW.w / 2, LAYOUT.creditY + i * LAYOUT.creditLineGap, line, LAYOUT.creditSize, {
+        origin: [0.5, 0],
+        dx: 1,
+        dy: 1,
+        color: PALETTE[6],
+        shadow: PALETTE[0],
+      });
+      this.footerRoot.add(t.root);
+    });
+  }
+
+  private playEntrance(): void {
+    this.headerRoot.setAlpha(0);
+    this.headerRoot.y -= 8;
+    this.tweens.add({
+      targets: this.headerRoot,
+      alpha: 1,
+      y: LAYOUT.titleY,
+      duration: 520,
+      ease: 'Back.easeOut',
+    });
+
+    this.heroRoot.setAlpha(0);
+    this.tweens.add({ targets: this.heroRoot, alpha: 1, duration: 600, delay: 160 });
+
+    this.cards.forEach((card, i) => {
+      const ty = card.root.y;
+      card.root.setAlpha(0);
+      card.root.y = ty + 16;
+      this.tweens.add({
+        targets: card.root,
+        alpha: 1,
+        y: ty,
+        duration: 400,
+        delay: 220 + i * 90,
+        ease: 'Quad.easeOut',
+      });
+    });
+
+    this.buttonRoot.setAlpha(0);
+    this.tweens.add({ targets: this.buttonRoot, alpha: 1, duration: 360, delay: 560 });
+    this.footerRoot.setAlpha(0);
+    this.tweens.add({ targets: this.footerRoot, alpha: 1, duration: 420, delay: 660 });
+
+    this.entranceDoneAt = this.time.now + 900;
   }
 
   private refresh(): void {
     for (const card of this.cards) {
       const locked = card.level > this.unlocked;
       const selected = card.level === this.selected;
-      card.bg.setFillStyle(colorOf(selected ? PALETTE[2] : PALETTE[1]), selected ? 0.95 : 0.75);
-      card.bg.setStrokeStyle(2, colorOf(selected ? PALETTE[14] : PALETTE[3]), selected ? 1 : 0.8);
+      drawPanel(card.bg, 0, 0, LAYOUT.cardW, LAYOUT.cardH, {
+        fill: colorOf(selected ? PALETTE[2] : PALETTE[1]),
+        fillAlpha: selected ? 0.96 : 0.84,
+        border: colorOf(selected ? PALETTE[8] : locked ? PALETTE[2] : PALETTE[3]),
+        borderAlpha: selected ? 1 : 0.9,
+        accent: colorOf(selected ? PALETTE[9] : PALETTE[3]),
+        accentAlpha: selected ? 0.75 : 0.3,
+      });
+      card.glow.setVisible(selected);
+      card.arrow.setVisible(selected);
       card.name.setTint(colorOf(locked ? PALETTE[3] : selected ? PALETTE[15] : PALETTE[10]));
 
       if (locked) {
@@ -275,6 +511,17 @@ export class Title extends Phaser.Scene {
     this.selected = level;
     this.audio.play('ui_move');
     this.refresh();
+    if (this.time.now > this.entranceDoneAt) {
+      const card = this.cards.find((c) => c.level === level);
+      if (card) {
+        this.tweens.add({
+          targets: card.arrow,
+          scale: { from: 1.4, to: 1 },
+          duration: 180,
+          ease: 'Quad.easeOut',
+        });
+      }
+    }
   }
 
   private moveSelection(delta: number): void {
@@ -284,7 +531,14 @@ export class Title extends Phaser.Scene {
   }
 
   private startSelected(): void {
+    if (this.starting) return;
+    this.starting = true;
     this.audio.play('ui_confirm');
-    this.scene.start('Game', { level: this.selected });
+    this.tweens.add({ targets: this.buttonRoot, scale: 1.06, duration: 90, yoyo: true });
+    this.cameras.main.flash(110, 214, 251, 242);
+    this.time.delayedCall(120, () => {
+      this.cameras.main.fadeOut(180, 11, 10, 20);
+      this.time.delayedCall(190, () => this.scene.start('Game', { level: this.selected }));
+    });
   }
 }

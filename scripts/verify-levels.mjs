@@ -1,5 +1,9 @@
 // Verifikasi Playwright Task 14: bot memainkan level 1..3 sampai LevelClear.
-// Pakai: node scripts/verify-levels.mjs [url]
+// Pakai: node scripts/verify-levels.mjs [url] [level]
+//
+// Bot memakai aturan main terbaru: cahaya lentera tidak membunuh — musuh dibekukan
+// (slime mengkeret) lalu diinjak dari atas; boss terpaku cahaya lalu diinjak 3x.
+// Tiap level dicoba maksimal 3 kali (bot heuristik bisa kalah karena timing).
 import { chromium } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
@@ -12,6 +16,7 @@ const CANDIDATES = [
 const executablePath = CANDIDATES.find((p) => existsSync(p));
 const url = process.argv[2] ?? 'http://127.0.0.1:5175/?debug=1';
 const LEVEL_ARG = Number(process.argv[3] ?? 0) || 0; // 0 = semua level
+const MAX_ATTEMPTS = 3;
 
 const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
 const errors = [];
@@ -21,9 +26,7 @@ await context.addInitScript(() => {
   window.localStorage.setItem('hutan-lumina.progress.v1', JSON.stringify({ unlocked: 3 }));
 });
 
-const results = [];
-
-for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG)) {
+async function runAttempt(level) {
   const page = await context.newPage();
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.location().url.endsWith('/favicon.ico')) {
@@ -38,7 +41,7 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
     await page.keyboard.down('ArrowRight');
     await page.waitForTimeout(100);
     await page.keyboard.up('ArrowRight');
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(80);
   }
   await page.keyboard.down('Enter');
   await page.waitForTimeout(150);
@@ -57,17 +60,13 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
   };
 
   let jumpUntil = 0;
-  let dir = 1;
-  let nextFlip = 0;
   let enemies = [];
   let nextEnemyPoll = 0;
   const t0 = Date.now();
   let outcome = 'timeout';
   let last = null;
-  let step = 0;
   const deaths = [];
   let prevLives = 3;
-  let prevTop = null;
   let prevX = 0;
   let prevGround = true;
   let trail = [];
@@ -77,7 +76,6 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
   let lastProgressAt = Date.now();
 
   while (Date.now() - t0 < 120000) {
-    step++;
     const s = await page.evaluate(() => window.__hutan.getState());
     last = s;
     if (s.sceneKey === 'LevelClear') {
@@ -115,8 +113,8 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
         top: top[Math.floor(prevX / 16)],
         topNext: top[Math.floor(prevX / 16) + 1],
         onGround: prevGround,
+        log: prevState?.deaths?.slice(-2),
         bossHits: prevState?.bossHits,
-        bossAlive: prevState?.bossAlive,
         energy: prevState?.energy,
         glowOn: prevState?.glowOn,
         trail: trail.slice(-18),
@@ -129,46 +127,68 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
     let wantLeft = false;
     let wantGlow = false;
 
-    const feet = s.player.y + 16;
-    // Glow hanya menjangkau radius 96 px dari pusat pemain; musuh lebih jauh dibiarkan mendekat.
-    const threats = enemies.filter((e) => {
-      const dx = e.x - px;
-      const dy = e.y - s.player.y;
-      return dx > -20 && Math.hypot(dx, dy) <= 84;
-    });
+    // Slime terdekat pada ketinggian yang sama: target injakan.
+    const slimeTarget = enemies
+      .filter((e) => e.kind === 'slime' && Math.abs(e.y - s.player.y) < 56)
+      .sort((a, b) => Math.abs(a.x - px) - Math.abs(b.x - px))[0];
+    const slimeNear = !!slimeTarget && Math.abs(slimeTarget.x - px) < 104;
 
-    if (boss && s.bossAlive && Math.abs(boss.x - px) < 150) {
-      // Arena boss: tetap dalam radius 96 px (band 60 px) sambil glow; arah balik tiap 300 ms
-      // supaya proyektil yang dibidikkan ke posisi lama meleset.
+    if (boss && s.bossAlive && Math.abs(boss.x - px) < 160) {
+      // Arena boss: cahaya membuat boss terpaku (tidak menembak); kalahkan dengan
+      // menginjak punggungnya 3x. Jaga jarak, lompat dari ~50-66 px, lalu kemudikan
+      // ke atas punggung selama di udara dan tahan loncat untuk tinggi penuh.
       wantGlow = s.energy > 6;
-      if (now >= nextFlip) {
-        dir = -dir;
-        nextFlip = now + 300;
+      const bdx = boss.x - px;
+      const adx = Math.abs(bdx);
+      if (!s.onGround) {
+        wantJump = true;
+        if (adx > 10) {
+          wantRight = bdx > 0;
+          wantLeft = bdx < 0;
+        } else {
+          wantRight = false;
+          wantLeft = false;
+        }
+      } else if (adx > 66) {
+        wantRight = bdx > 0;
+        wantLeft = bdx < 0;
+      } else if (adx > 16) {
+        wantRight = bdx > 0;
+        wantLeft = bdx < 0;
+        wantJump = true;
+      } else {
+        wantJump = true;
+        wantRight = bdx < 0;
+        wantLeft = bdx > 0;
       }
-      wantRight = dir > 0;
-      wantLeft = !wantRight;
-      if (px > boss.x - 34) {
-        wantRight = false;
-        wantLeft = true;
-      }
-      if (px < boss.x - 88) {
-        wantRight = true;
-        wantLeft = false;
-      }
-    } else if (threats.length > 0 && glowWant && s.onGround) {
-      // Musuh dalam jangkauan glow: berhenti dan pancarkan cahaya (kabur setelah 0.35 s).
-      wantRight = false;
-      wantLeft = false;
-      wantGlow = true;
-    } else if (threats.length > 0 && (!glowWant || !s.onGround)) {
-      // Energi belum cukup: lompati musuh dan terus maju.
-      wantGlow = glowWant;
-      if (s.onGround) {
-        if (nextTop === null) wantJump = true;
-        else if (next2Top === null && curTop !== null) wantJump = true;
-        if (nextTop !== null && curTop !== null && nextTop < curTop) wantJump = true;
-        if (Math.abs(s.player.vx) < 10) wantJump = true;
-        if (!wantJump) wantJump = true; // lompati musuh di depan
+    } else if (slimeNear && slimeTarget) {
+      // Slime di depan: bekukan dengan cahaya (mengkeret, berhenti) lalu injak dari atas.
+      // Jarak lompat penuh ~84 px, jadi lompat saat jarak 74..86 px dan kemudikan di udara
+      // supaya mendarat di punggungnya. Kupu-kupu tidak dikejar (melayang setinggi lompatan).
+      wantGlow = glowWant && s.energy > 6;
+      const sdx = slimeTarget.x - px;
+      const sadx = Math.abs(sdx);
+      if (!s.onGround) {
+        wantJump = true;
+        if (sadx > 8) {
+          wantRight = sdx > 0;
+          wantLeft = sdx < 0;
+        } else {
+          wantRight = false;
+          wantLeft = false;
+        }
+      } else if (sadx > 86) {
+        wantRight = sdx > 0;
+        wantLeft = sdx < 0;
+      } else if (sadx > 74 || nextTop === null || next2Top === null) {
+        wantRight = sdx > 0;
+        wantLeft = sdx < 0;
+        wantJump = true;
+      } else {
+        // Terlalu dekat di tanah: jangan maju; lompat di tempat lalu mundur sedikit.
+        wantJump = true;
+        wantRight = sdx < 0;
+        wantLeft = sdx > 0;
       }
     } else if (s.onGround && s.player.vy >= 0) {
       if (nextTop === null) wantJump = true;
@@ -177,7 +197,7 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
       if (Math.abs(s.player.vx) < 10) wantJump = true;
     }
 
-    // Proyektil boss dekat → lompat (berkas badan naik di atas lintasan proyektil).
+    // Proyektil boss dekat → lompat (badan naik di atas lintasan proyektil).
     if (s.onGround && Array.isArray(s.shots)) {
       for (const shot of s.shots) {
         const dxs = shot.x - px;
@@ -205,6 +225,17 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
       if (px - lastProgressX > 40) lastProgressAt = now;
     }
 
+    // Lompatan wajib karena jurang, tapi kupu-kupu melayang di atasnya: tunggu di tepi.
+    const pitAhead = nextTop === null || (next2Top === null && curTop !== null);
+    const mothAbove = enemies.some(
+      (e) => e.kind === 'moth' && Math.abs(e.x - px) < 72 && e.y < s.player.y - 20,
+    );
+    if (pitAhead && mothAbove && s.onGround && px < (tx + 1) * 16 - 10) {
+      wantJump = false;
+      wantRight = false;
+      wantLeft = false;
+    }
+
     if (wantJump && now >= jumpUntil) jumpUntil = now + 380;
     const holdJump = now < jumpUntil;
 
@@ -224,7 +255,7 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
   for (const k of ['ArrowRight', 'ArrowLeft', 'Space', 'x']) await setKey(k, false);
   const probe = outcome === 'timeout' ? await page.evaluate(() => (window.__hutan.probe ? window.__hutan.probe() : null)) : null;
 
-  results.push({
+  const result = {
     level,
     outcome,
     seconds: Math.round((Date.now() - t0) / 100) / 10,
@@ -234,8 +265,23 @@ for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG))
     last: last
       ? { sceneKey: last.sceneKey, levelName: last.levelName, x: last.player?.x, lives: last.lives, score: last.score, bossHits: last.bossHits }
       : null,
-  });
+  };
   await page.close();
+  return result;
+}
+
+const results = [];
+
+for (const level of [1, 2, 3].filter((n) => LEVEL_ARG === 0 || n === LEVEL_ARG)) {
+  let result = null;
+  const attempts = [];
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    result = await runAttempt(level);
+    attempts.push({ attempt, outcome: result.outcome, seconds: result.seconds, deaths: result.deaths.length });
+    if (result.outcome === 'clear') break;
+  }
+  result.attempts = attempts;
+  results.push(result);
 }
 
 const ok = results.every((r) => r.outcome === 'clear') && errors.length === 0;
