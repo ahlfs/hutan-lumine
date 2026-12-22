@@ -1,10 +1,20 @@
 import Phaser from 'phaser';
 import { HERO, TUNING } from '../config';
 import type { InputMap } from './InputMap';
-import { createMotion, stepMotion, type MotionState } from './playerPhysics';
+import { createMotion, stepMotion, type MotionState, type MotionWalls } from './playerPhysics';
 
 const MOVE_EPS = 5;
 const HERO_FRAME = HERO;
+/**
+ * Lebar probe tembok di depan badan. Lebih lebar dari langkah horizontal per frame
+ * (runMax 110 px/s ≈ 1,8 px/frame) supaya badan tidak pernah masuk ke tile tembok.
+ * Tanpa ini Arcade (gravitasi dunia 0) memisahkan sumbu Y lebih dulu saat badan
+ * bersentuhan dengan sisi tembok, sehingga tembok terasa seperti plafon dan
+ * lompatan menempel tembok tertahan.
+ */
+const WALL_PROBE_PX = 4;
+
+const NO_INPUT = { left: false, right: false, jumpPressed: false, jumpHeld: false };
 
 /**
  * Pemain: sprite fisika Arcade dengan gerak dari `stepMotion` (murni).
@@ -15,7 +25,11 @@ export class Player {
   motion: MotionState = createMotion();
   glowing = false;
 
-  constructor(scene: Phaser.Scene, x: number, y: number) {
+  constructor(
+    private readonly scene: Phaser.Scene,
+    x: number,
+    y: number,
+  ) {
     this.sprite = scene.physics.add.sprite(x, y, 'hero', 'idle_0');
     this.sprite.setDepth(3);
     this.sprite.setCollideWorldBounds(true);
@@ -36,12 +50,17 @@ export class Player {
   update(dtMs: number, input: InputMap, canMove: boolean): void {
     const grounded = this.onGround;
     // Saat gerak dikunci tetap pakai stepMotion netral agar jatuh/gesekan tetap benar.
-    const src = canMove
-      ? input
-      : { left: false, right: false, jumpPressed: false, jumpHeld: false };
-
-    this.motion = stepMotion(this.motion, src, dtMs, TUNING, grounded);
+    const src = canMove ? input : NO_INPUT;
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
+
+    this.motion = stepMotion(
+      this.motion,
+      src,
+      dtMs,
+      TUNING,
+      grounded,
+      this.probeWalls(body, src),
+    );
     body.setVelocity(this.motion.vx, this.motion.vy);
 
     if (this.motion.vx > MOVE_EPS) this.sprite.setFlipX(false);
@@ -62,6 +81,31 @@ export class Player {
 
   setGlowing(on: boolean): void {
     this.glowing = on;
+  }
+
+  /** Tembok solid di kiri/kanan badan untuk frame ini (hanya sisi yang sedang dituju). */
+  private probeWalls(
+    body: Phaser.Physics.Arcade.Body,
+    input: { left: boolean; right: boolean },
+  ): MotionWalls {
+    const walls: MotionWalls = { left: false, right: false };
+    const top = body.top + 1;
+    const h = body.height - 2;
+    if (h <= 0) return walls;
+    if (input.right) walls.right = this.hasWall(body.right, top, h);
+    if (input.left) walls.left = this.hasWall(body.left - WALL_PROBE_PX, top, h);
+    return walls;
+  }
+
+  private hasWall(x: number, y: number, h: number): boolean {
+    // Hanya body statis (tile solid, tile reveal yang menyala); platform satu arah
+    // punya checkCollision kiri/kanan false sehingga tidak dihitung tembok.
+    const hits = this.scene.physics.overlapRect(x, y, WALL_PROBE_PX, h, false, true);
+    for (const hit of hits) {
+      const c = (hit as Phaser.Physics.Arcade.StaticBody).checkCollision;
+      if (c && c.up && c.down && c.left && c.right) return true;
+    }
+    return false;
   }
 
   private updateAnimation(grounded: boolean): void {

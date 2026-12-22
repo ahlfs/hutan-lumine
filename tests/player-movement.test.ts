@@ -62,3 +62,39 @@ describe('gerak pemain (murni)', () => {
     expect(s.vy).toBeLessThan(0);
   });
 });
+
+describe('gerak pemain menempel tembok (murni)', () => {
+  const walls = (o: Partial<{ left: boolean; right: boolean }>) => ({ left: false, right: false, ...o });
+
+  it('menekan arah tembok menghentikan vx dan tidak menambah kecepatan', () => {
+    let s: MotionState = { ...createMotion(), vx: TUNING.runMax };
+    for (let i = 0; i < 10; i++) {
+      s = stepMotion(s, inp({ right: true }), 16, TUNING, true, walls({ right: true }));
+    }
+    expect(s.vx).toBe(0);
+  });
+
+  it('tembok di kanan tidak menghalangi gerak ke kiri', () => {
+    let s = createMotion();
+    for (let i = 0; i < 20; i++) {
+      s = stepMotion(s, inp({ left: true }), 16, TUNING, true, walls({ right: true }));
+    }
+    expect(s.vx).toBeLessThan(-TUNING.runMax + 1);
+  });
+
+  it('tembok di kiri menghentikan gerak ke kiri saja', () => {
+    let s: MotionState = { ...createMotion(), vx: -TUNING.runMax };
+    s = stepMotion(s, inp({ left: true }), 16, TUNING, true, walls({ left: true }));
+    expect(s.vx).toBe(0);
+    s = stepMotion(s, inp({ right: true }), 16, TUNING, true, walls({ left: true }));
+    expect(s.vx).toBeGreaterThan(0);
+  });
+
+  it('menempel tembok tidak membatalkan lompatan', () => {
+    let s = createMotion();
+    s = stepMotion(s, inp({ right: true, jumpPressed: true, jumpHeld: true }), 16, TUNING, true, walls({ right: true }));
+    expect(s.vx).toBe(0);
+    expect(s.vy).toBeLessThan(-TUNING.jump + 10);
+    expect(s.jumping).toBe(true);
+  });
+});

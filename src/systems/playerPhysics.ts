@@ -7,6 +7,12 @@ export interface MotionInput {
   jumpHeld: boolean;
 }
 
+/** Tembok di kiri/kanan badan (hasil probe tile); gerak ke arah itu ditahan. */
+export interface MotionWalls {
+  left: boolean;
+  right: boolean;
+}
+
 export interface MotionState {
   vx: number;
   vy: number;
@@ -43,6 +49,7 @@ export function stepMotion(
   dtMs: number,
   tuning: MotionTuning = TUNING,
   onGround = false,
+  walls: MotionWalls = { left: false, right: false },
 ): MotionState {
   const dt = Math.min(Math.max(Number.isFinite(dtMs) ? dtMs : 0, 0), 100);
   const grounded = onGround;
@@ -52,7 +59,11 @@ export function stepMotion(
 
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   let vx = state.vx;
-  if (dir !== 0) {
+  if (dir > 0 && walls.right) {
+    vx = 0;
+  } else if (dir < 0 && walls.left) {
+    vx = 0;
+  } else if (dir !== 0) {
     vx = moveToward(vx, dir * tuning.runMax, tuning.runAccel * (dt / 1000));
   } else {
     vx = moveToward(vx, 0, tuning.drag * (dt / 1000));

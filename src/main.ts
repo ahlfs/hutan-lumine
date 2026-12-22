@@ -24,7 +24,13 @@ export const GAME_CONFIG: Phaser.Types.Core.GameConfig = {
   },
   physics: {
     default: 'arcade',
-    arcade: { gravity: { x: 0, y: 0 }, debug: false },
+    arcade: {
+      gravity: { x: 0, y: 0 },
+      debug: false,
+      // Satu langkah fisika per frame render (bukan 60 Hz tetap) supaya gerak
+      // tetap mulus di layar 120/144 Hz dan saat delta frame tidak rata.
+      fixedStep: false,
+    },
   },
   input: { activePointers: 3 },
   scene: [Boot, Preload, Title, Game, HUD, Pause, GameOver, LevelClear],

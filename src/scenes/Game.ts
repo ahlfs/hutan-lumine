@@ -9,6 +9,7 @@ import { collectSpore, defeatBoss, portalOpen, shadeKill, stompEnemy } from '../
 import { Boss, Moth, MovingPlatform, Slime } from '../systems/Enemy';
 import { shadeTimer, shouldStomp } from '../systems/encounterLogic';
 import { applyRevealTile, Glow } from '../systems/Glow';
+import { centerCamera, DEFAULT_DEADZONE, followCamera } from '../systems/cameraFollow';
 import { InputMap, keyboardSource } from '../systems/InputMap';
 import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
@@ -19,7 +20,8 @@ import { isTouchDevice } from '../ui/touchDetect';
 import type { HudData } from './HUD';
 
 const PARALLAX = { far: 0.2, mid: 0.5, near: 0.8 } as const;
-const CAMERA = { followLerp: 0.15, deadzoneW: 48, deadzoneH: 32 } as const;
+/** Batas bawah dunia fisika: ruang jatuh di luar peta agar jurang bisa memicu nyawa hilang. */
+const FALL = { marginPx: 128, killPx: 32 } as const;
 const SHOT_LIFETIME_MS = 5000;
 const BOSS_AWAKE_PX = 420;
 
@@ -142,6 +144,7 @@ export class Game extends Phaser.Scene {
     }
 
     this.player.update(delta, this.inputMap, true);
+    this.updateCamera();
     if (this.glow) {
       this.glow.update(delta, this.inputMap.glowHeld, this.player.sprite.x, this.player.sprite.y);
       this.player.setGlowing(this.glow.active);
@@ -194,7 +197,7 @@ export class Game extends Phaser.Scene {
     const worldW = data.width * data.tile;
     this.worldH = data.height * data.tile;
 
-    this.physics.world.setBounds(0, 0, worldW, this.worldH);
+    this.physics.world.setBounds(0, 0, worldW, this.worldH + FALL.marginPx);
 
     this.tilemap = buildTilemap(this, this.parsed);
     const spawned = this.tilemap.spawned;
@@ -251,8 +254,7 @@ export class Game extends Phaser.Scene {
     const cam = this.cameras.main;
     cam.setZoom(1);
     cam.setBounds(0, 0, worldW, this.worldH);
-    cam.setDeadzone(CAMERA.deadzoneW, CAMERA.deadzoneH);
-    cam.startFollow(this.player.sprite, true, CAMERA.followLerp, CAMERA.followLerp);
+    this.snapCamera();
 
     if (data.music && data.music in BGM_FILES) {
       this.audio.music(data.music as BgmName);
@@ -426,7 +428,42 @@ export class Game extends Phaser.Scene {
 
   private checkFall(): void {
     if (!this.player) return;
-    if (this.player.sprite.y > this.worldH + 48) this.takeHit(true);
+    if (this.player.sprite.y > this.worldH + FALL.killPx) this.takeHit(true);
+  }
+
+  private cameraWorld(): { w: number; h: number } {
+    const data = this.parsed!.data;
+    return { w: data.width * data.tile, h: data.height * data.tile };
+  }
+
+  /** Tengahkan kamera ke pemain; dipakai saat level dimulai dan setelah respawn. */
+  private snapCamera(): void {
+    if (!this.player || !this.parsed) return;
+    const cam = this.cameras.main;
+    const next = centerCamera(
+      { x: this.player.sprite.x, y: this.player.sprite.y },
+      this.cameraWorld(),
+    );
+    cam.scrollX = next.x;
+    cam.scrollY = next.y;
+  }
+
+  /**
+   * Ikuti pemain dengan deadzone integer. Scroll dihitung sendiri (bukan startFollow
+   * ber-lerp) karena lerp + pembulatan piksel membuat pemain goyang 1 px di layar.
+   */
+  private updateCamera(): void {
+    if (!this.player || !this.parsed) return;
+    const cam = this.cameras.main;
+    const next = followCamera(
+      { x: cam.scrollX, y: cam.scrollY },
+      { x: this.player.sprite.x, y: this.player.sprite.y },
+      this.cameraWorld(),
+      this.player.onGround,
+      DEFAULT_DEADZONE,
+    );
+    cam.scrollX = next.x;
+    cam.scrollY = next.y;
   }
 
   private takeHit(force = false): void {
@@ -456,6 +493,7 @@ export class Game extends Phaser.Scene {
     if (!this.player) return;
     const p = this.checkpointPoint ?? this.spawnPoint;
     this.player.respawn(p.x, p.y);
+    this.snapCamera();
     this.dead = false;
     this.run = { ...this.run, dead: false };
     this.invulnUntil = this.time.now + TUNING.invulnMs;

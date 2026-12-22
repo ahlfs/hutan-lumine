@@ -9,6 +9,9 @@ declare global {
       sporePos?: () => Array<{ x: number; y: number }>;
       bossPos?: () => { x: number; y: number } | null;
       terrain?: () => { width: number; height: number; top: Array<number | null> };
+      probe?: () => {
+        body: { blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
+      };
     };
   }
 }
@@ -58,6 +61,91 @@ test('title → mulai → bergerak dan meloncat', async ({ page }) => {
     if (s.player.y < minY) minY = s.player.y;
   }
   expect(groundY - minY).toBeGreaterThan(20);
+});
+
+test('lompat mulus: kamera tidak ikut naik dan posisi layar tidak bergetar', async ({ page }) => {
+  await openGame(page, 1);
+  await page.keyboard.down('Space');
+  const frames = await page.evaluate(async () => {
+    const out: Array<{ y: number; vy: number; sy: number; camY: number }> = [];
+    const t0 = performance.now();
+    while (performance.now() - t0 < 700) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const s = window.__hutan!.getState();
+      out.push({
+        y: s.player.y,
+        vy: s.player.vy,
+        sy: Math.floor(s.player.y) - s.camera.scrollY,
+        camY: s.camera.scrollY,
+      });
+    }
+    return out;
+  });
+  await page.keyboard.up('Space');
+
+  // 1. Kamera tidak bergerak vertikal selama lompatan.
+  expect(new Set(frames.map((f) => f.camY)).size).toBe(1);
+  // 2. Selama naik (vy < 0) posisi pemain di layar tidak pernah bergerak turun
+  //    (dulu kamera lerp menyusul di puncak lompatan → goyang 1 px).
+  let prev: number | null = null;
+  let prevVy = 0;
+  for (const f of frames) {
+    if (prev !== null && prevVy < 0 && f.vy < 0) expect(f.sy).toBeLessThanOrEqual(prev);
+    prev = f.sy;
+    prevVy = f.vy;
+  }
+  // 3. Lompatan penuh terjadi (tidak tertahan).
+  const groundY = frames[0].y;
+  expect(groundY - Math.min(...frames.map((f) => f.y))).toBeGreaterThan(40);
+});
+
+test('jatuh ke jurang mengurangi nyawa lalu respawn di titik awal', async ({ page }) => {
+  await openGame(page, 1);
+  const before = await state(page);
+  expect(before.lives).toBe(3);
+
+  // Jurang tanpa dasar di kolom 34-35 level 1.
+  await page.evaluate(() => window.__hutan!.teleport!(35 * 16, 26 * 16));
+  await page.waitForFunction((lives) => (window.__hutan?.getState?.().lives ?? 99) < lives, before.lives, {
+    timeout: 8_000,
+  });
+  await page.waitForFunction(() => window.__hutan?.getState?.().dead === false, null, { timeout: 5_000 });
+  await page.waitForFunction(() => window.__hutan?.getState?.().onGround === true, null, { timeout: 3_000 });
+
+  const after = await state(page);
+  expect(after.lives).toBe(2);
+  expect(after.player.x).toBeLessThan(120);
+});
+
+test('lompat menempel tembok tidak tertahan plafon dan bisa naik ke atasnya', async ({ page }) => {
+  await openGame(page, 1);
+  // Tembok 2 tile di kolom 29; berdirikan pemain tepat di depan sisi kirinya.
+  await page.evaluate(() => window.__hutan!.teleport!(29 * 16 - 7, 28 * 16 - 16));
+  await page.waitForTimeout(200);
+
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('Space');
+  const res = await page.evaluate(async () => {
+    let upFrames = 0;
+    let minY = Number.POSITIVE_INFINITY;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 800) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const s = window.__hutan!.getState();
+      if (window.__hutan!.probe!().body.blocked.up) upFrames++;
+      if (s.player.y < minY) minY = s.player.y;
+    }
+    return { upFrames, minY };
+  });
+  await page.keyboard.up('Space');
+  await page.keyboard.up('ArrowRight');
+
+  expect(res.upFrames).toBe(0);
+  expect(res.minY).toBeLessThan(400);
+  await page.waitForTimeout(200);
+  const end = await state(page);
+  expect(end.player.y).toBeLessThanOrEqual(401); // mendarat di puncak tembok (baris 26 → y 400)
+  expect(end.player.x).toBeGreaterThan(464);
 });
 
 test('glow: energi turun saat ditahan, regen saat dilepas (level 2 gelap)', async ({ page }) => {
