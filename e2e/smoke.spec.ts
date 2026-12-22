@@ -398,26 +398,27 @@ test.describe('nyawa, cahaya, & animasi mati', () => {
     expect(await hearts()).toEqual(['full', 'full', 'empty']);
   });
 
-  test('cahaya tidak membunuh: slime mengkeret dan tetap hidup', async ({ page }) => {
+  test('cahaya hanya menerangi jalan: slime tetap berpatroli dan tetap hidup', async ({ page }) => {
     await openGame(page, 1);
     const before = await state(page);
     const slime = await rightmostSlime(page);
     expect(slime).toBeTruthy();
 
-    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x - 40, y), [slime!.x, slime!.y]);
-    await page.waitForTimeout(400);
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x - 80, y), [slime!.x, slime!.y]);
+    await page.waitForTimeout(450);
     await page.keyboard.down('x');
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(450);
     const lit = await state(page);
-    const frozenA = await rightmostSlime(page);
+    const movingA = await rightmostSlime(page);
     await page.waitForTimeout(600);
-    const frozenB = await rightmostSlime(page);
+    const movingB = await rightmostSlime(page);
     await page.keyboard.up('x');
 
     expect(lit.glowOn).toBe(true);
     expect(lit.enemies).toBe(before.enemies);
     expect(lit.lives).toBe(before.lives);
-    expect(Math.abs(frozenB!.x - frozenA!.x)).toBeLessThanOrEqual(2);
+    // Tidak membeku: posisi slime terus berubah selama tersinari.
+    expect(Math.abs(movingB!.x - movingA!.x)).toBeGreaterThan(4);
   });
 
   test('stomp slime: skor +100, animasi mati berjalan lalu sprite hilang', async ({ page }) => {
@@ -447,7 +448,7 @@ test.describe('nyawa, cahaya, & animasi mati', () => {
     expect(String(after)).toMatch(/^idle_/);
   });
 
-  test('boss: cahaya memakunya tanpa melukai, tiga injakan mengalahkannya', async ({ page }) => {
+  test('boss: cahaya tidak memengaruhi boss; tiga injakan mengalahkannya', async ({ page }) => {
     await openGame(page, 3);
     await page.waitForTimeout(400);
     const boss = await page.evaluate(() => window.__hutan!.bossPos?.());
@@ -457,11 +458,12 @@ test.describe('nyawa, cahaya, & animasi mati', () => {
     await page.waitForTimeout(400);
     await page.keyboard.down('x');
     await page.waitForTimeout(900);
-    const stunned = await state(page);
+    const litState = await state(page);
     await page.keyboard.up('x');
-    expect(stunned.bossStunned).toBe(true);
-    expect(stunned.bossHits).toBe(0);
-    expect(stunned.bossAlive).toBe(true);
+    // Cahaya hanya menerangi jalan: boss tidak terpaku dan tidak terluka.
+    expect(litState.bossStunned).toBeUndefined();
+    expect(litState.bossHits).toBe(0);
+    expect(litState.bossAlive).toBe(true);
 
     for (let i = 1; i <= 4; i++) {
       const cur = await state(page);

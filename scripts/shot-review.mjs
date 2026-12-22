@@ -78,7 +78,7 @@ await page.waitForFunction(() => window.__hutan?.getState?.().sceneKey === 'Game
 await page.waitForTimeout(900);
 await shot(page, '03-game');
 
-// Glow + slime mengkeret
+// Glow + slime (cahaya hanya menerangi jalan, slime tetap patroli)
 let enemies = await page.evaluate(() => window.__hutan.enemyPos());
 // Level 1: zona gelap di tile 56-77 dan 139-160; slime di tile 132 ada di area terang.
 let slime = enemies.filter((e) => e.kind === 'slime').sort((a, b) => b.x - a.x)[0];
@@ -87,7 +87,7 @@ if (slime) {
   await page.waitForTimeout(260);
   await page.keyboard.down('x');
   await page.waitForTimeout(520);
-  await shot(page, '04-glow-cower');
+  await shot(page, '04-glow');
   const frozen = await page.evaluate(() => window.__hutan.enemyPos());
   console.log('enemies before/after glow:', enemies.length, frozen.length);
   await page.keyboard.up('x');
@@ -193,7 +193,7 @@ await page.context().close();
   await p.waitForTimeout(200);
   await p.keyboard.down('x');
   await p.waitForTimeout(600);
-  await shot(p, '11-boss-stunned');
+  await shot(p, '11-boss-lit');
   await p.keyboard.up('x');
   await p.context().close();
 }

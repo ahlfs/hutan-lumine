@@ -365,12 +365,11 @@ export class Game extends Phaser.Scene {
       return shouldStomp(this.player!.motion.vy, this.prevBottom, enemyTop, body.bottom);
     };
 
-    // Cahaya lentera tidak membunuh: musuh mengkeret/membeku saat tersinari, dan
-    // hanya injakan dari atas yang mengalahkan mereka.
+    // Cahaya lentera murni penerangan jalan — tidak membunuh, tidak membekukan,
+    // tidak mengkeretkan musuh. Musuh hanya kalah oleh injakan dari atas.
     for (const slime of this.slimes) {
       if (!slime.alive) continue;
-      const lit = this.glow.active && this.glow.lightsEntity({ x: slime.sprite.x, y: slime.sprite.y });
-      slime.update(dtMs, lit);
+      slime.update(dtMs);
       if (!this.physics.overlap(this.player.sprite, slime.sprite)) continue;
       if (stomped(slime.sprite)) {
         slime.dying = true;
@@ -382,8 +381,7 @@ export class Game extends Phaser.Scene {
 
     for (const moth of this.moths) {
       if (!moth.alive) continue;
-      const lit = this.glow.active && this.glow.lightsEntity({ x: moth.sprite.x, y: moth.sprite.y });
-      moth.update(dtMs, lit);
+      moth.update(dtMs);
       if (!this.physics.overlap(this.player.sprite, moth.sprite)) continue;
       if (stomped(moth.sprite)) {
         moth.dying = true;
@@ -395,9 +393,8 @@ export class Game extends Phaser.Scene {
 
     if (this.boss && !this.boss.dead) {
       const b = this.boss.sprite;
-      const lit = this.glow.active && this.glow.lightsEntity({ x: b.x, y: b.y });
       const awake = Math.abs(b.x - this.player.sprite.x) < BOSS_AWAKE_PX;
-      const step = this.boss.update(dtMs, lit, awake);
+      const step = this.boss.update(dtMs, awake);
       if (step.shot) this.fireBossShot(b);
       if (this.physics.overlap(this.player.sprite, b)) {
         if (this.boss.vulnerable && stomped(b)) {
@@ -636,7 +633,6 @@ export class Game extends Phaser.Scene {
         deaths: [...this.deathLog],
         bossHits: this.boss ? this.boss.hits : null,
         bossAlive: this.hasBoss ? !!this.boss && !this.boss.dead : null,
-        bossStunned: this.boss ? this.boss.stunned : null,
         shots: this.shots.filter((s) => s.active).map((s) => ({ x: s.x, y: s.y })),
         energy: this.glow ? Math.round(this.glow.state.energy * 100) / 100 : null,
         glowOn: this.glow ? this.glow.active : false,

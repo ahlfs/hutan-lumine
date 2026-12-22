@@ -9,13 +9,12 @@ const BOSS_HURT_MS = 520;
 
 /**
  * Musuh darat: patroli bolak-balik pada jarak tetap dari titik spawn.
- * Saat terkena cahaya ia mengkeret ketakutan (berhenti, mata terpejam) — cahaya
- * tidak membunuhnya; itu tugas injakan dari atas.
+ * Cahaya lentera tidak memengaruhi musuh sama sekali — ia hanya menerangi jalan.
+ * Musuh dikalahkan dengan injakan dari atas.
  */
 export class Slime {
   dir = 1;
   dying = false;
-  private cowering = false;
   private readonly homeX: number;
 
   constructor(readonly sprite: Phaser.Physics.Arcade.Sprite) {
@@ -26,21 +25,9 @@ export class Slime {
     return this.sprite.active && !this.dying;
   }
 
-  update(dtMs: number, inLight = false): void {
+  update(dtMs: number): void {
     if (!this.alive) return;
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
-    if (inLight) {
-      body.setVelocityX(0);
-      if (!this.cowering) {
-        this.cowering = true;
-        this.sprite.play('slime_cower', true);
-      }
-      return;
-    }
-    if (this.cowering) {
-      this.cowering = false;
-      this.sprite.play('slime_walk', true);
-    }
     if (this.sprite.x >= this.homeX + SLIME.range) this.dir = -1;
     else if (this.sprite.x <= this.homeX - SLIME.range) this.dir = 1;
     body.setVelocityX(this.dir * SLIME.speed);
@@ -52,7 +39,6 @@ export class Slime {
 /** Musuh terbang: x berayun linear-bolak-balik, y berayun sinus. Body.moves = false. */
 export class Moth {
   dying = false;
-  private cowering = false;
   private t = 0;
   private readonly homeX: number;
   private readonly homeY: number;
@@ -67,20 +53,8 @@ export class Moth {
     return this.sprite.active && !this.dying;
   }
 
-  update(dtMs: number, inLight = false): void {
+  update(dtMs: number): void {
     if (!this.alive) return;
-    if (inLight) {
-      // Silau cahaya: berhenti mengepak di tempat (membeku), tidak bisa mengejar.
-      if (!this.cowering) {
-        this.cowering = true;
-        this.sprite.anims.pause();
-      }
-      return;
-    }
-    if (this.cowering) {
-      this.cowering = false;
-      this.sprite.anims.resume();
-    }
     this.t += dtMs / 1000;
     const x = this.homeX + Math.sin(this.t * (MOTH.speed / MOTH.range)) * MOTH.range;
     const y = this.homeY + Math.sin(this.t * MOTH.bobFreq) * MOTH.bobAmp;
@@ -91,20 +65,17 @@ export class Moth {
 
 export interface BossStep {
   shot: boolean;
-  stunned: boolean;
 }
 
 /**
  * Mini-boss: penjaga hutan.
- * - Terkena cahaya lentera → terpaku (tidak menembak, frame mata-X). Cahaya tidak
- *   melukainya.
+ * - Cahaya lentera tidak memengaruhi boss sama sekali (tidak terpaku, tidak terluka).
  * - Dikalahkan dengan menginjak punggungnya `bossHits` kali; tiap injakan memberi
  *   jeda kebal `bossStompInvulnMs` supaya satu pantulan tidak dihitung dua kali.
  */
 export class Boss {
   hits = 0;
   dead = false;
-  stunned = false;
   private cooldownMs: number = TUNING.bossShotCooldownMs;
   private invulnMs = 0;
   private hurtMs = 0;
@@ -120,28 +91,19 @@ export class Boss {
   }
 
   /** `awake`: pemain sudah masuk jangkauan arena; sebelum itu boss diam (tidak menembak). */
-  update(dtMs: number, inLight: boolean, awake = true): BossStep {
-    const step: BossStep = { shot: false, stunned: false };
+  update(dtMs: number, awake = true): BossStep {
+    const step: BossStep = { shot: false };
     if (this.dead) return step;
 
     this.invulnMs = Math.max(0, this.invulnMs - dtMs);
+    const wasHurt = this.hurtMs > 0;
     this.hurtMs = Math.max(0, this.hurtMs - dtMs);
-    const lit = awake && inLight;
-    const wasStunned = this.stunned;
-    this.stunned = lit;
-    step.stunned = lit;
+
+    if (wasHurt && this.hurtMs === 0) this.sprite.play('boss_idle', true);
 
     if (!awake) return step;
 
-    if (lit) {
-      if (!wasStunned) this.sprite.play('boss_hurt', true);
-      return step;
-    }
-
     if (this.hurtMs > 0) return step;
-    if (wasStunned && this.sprite.anims.getName() !== 'boss_idle') {
-      this.sprite.play('boss_idle', true);
-    }
 
     this.cooldownMs -= dtMs;
     if (this.cooldownMs <= 0) {
