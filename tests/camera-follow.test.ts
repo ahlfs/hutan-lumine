@@ -41,6 +41,38 @@ describe('kamera mengikuti pemain (murni)', () => {
     }
   });
 
+  it('penyesuaian vertikal saat menapak digeser bertahap (verticalStep), tidak melompat', () => {
+    // Pemain mendarat di pijakan lebih tinggi: standing y 20 px di atas tepi deadzone.
+    let s = { x: 600, y: 300 };
+    const target = { x: 600 + halfW, y: 300 + halfH - Math.floor(dz.h / 2) - 20 };
+    const want = Math.floor(target.y) - (halfH - Math.floor(dz.h / 2));
+    for (let i = 0; i < 4; i++) {
+      const next = followCamera(s, target, WORLD, true, dz, { w: VIEW.w, h: VIEW.h }, 2);
+      expect(s.y - next.y).toBeLessThanOrEqual(2);
+      s = next;
+    }
+    // Setelah beberapa frame mencapai posisi akhir lalu berhenti di sana.
+    for (let i = 0; i < 10; i++) s = followCamera(s, target, WORLD, true, dz, { w: VIEW.w, h: VIEW.h }, 2);
+    expect(s.y).toBe(want);
+    expect(followCamera(s, target, WORLD, true, dz, { w: VIEW.w, h: VIEW.h }, 2).y).toBe(want);
+  });
+
+  it('mendarat di ketinggian yang sama tidak menggeser kamera; posisi basi hanya menggeser <= verticalStep', () => {
+    // Kamera di 300, pemain berdiri tepat di tepi atas deadzone lalu melompat.
+    const topEdgeY = 300 + halfH - Math.floor(dz.h / 2);
+    let s = { x: 600, y: 300 };
+    for (let dy = 0; dy >= -46; dy -= 1.5) {
+      s = followCamera(s, { x: 600 + halfW, y: topEdgeY + dy }, WORLD, false, dz, { w: VIEW.w, h: VIEW.h }, 2);
+      expect(s.y).toBe(300);
+    }
+    // Mendarat di lantai yang sama: kamera tetap 300.
+    const landed = followCamera(s, { x: 600 + halfW, y: topEdgeY }, WORLD, true, dz, { w: VIEW.w, h: VIEW.h }, 2);
+    expect(landed.y).toBe(300);
+    // Walau target mendarat masih 4 px di atas lantai (posisi basi), geseran dibatasi.
+    const stale = followCamera(s, { x: 600 + halfW, y: topEdgeY - 4 }, WORLD, true, dz, { w: VIEW.w, h: VIEW.h }, 2);
+    expect(s.y - stale.y).toBeLessThanOrEqual(2);
+  });
+
   it('saat melompat (belum menapak) kamera tidak pernah naik mengikuti pemain', () => {
     // Pemain berdiri di dekat tepi atas deadzone lalu melompat keluar dari deadzone.
     let s = { x: 600, y: 300 };

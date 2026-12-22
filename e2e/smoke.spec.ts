@@ -105,6 +105,71 @@ test('lompat mulus: kamera tidak ikut naik dan posisi layar tidak bergetar', asy
   expect(groundY - Math.min(...frames.map((f) => f.y))).toBeGreaterThan(40);
 });
 
+test('kamera tidak naik saat lompat berulang di dekat tepi atas deadzone', async ({ page }) => {
+  await openGame(page, 3);
+  // Cari tanah datar yang cukup tinggi di level 3 supaya kamera bisa diposisikan
+  // sehingga pemain berdiri 88 px dari atas layar (tepi atas deadzone = 87 px),
+  // yaitu kondisi yang dulu membuat kamera melompat saat mendarat.
+  const spot = await page.evaluate(() => {
+    const h = window.__hutan!;
+    const t = h.terrain!();
+    const worldH = t.height * 16;
+    const enemies = h.enemyPos!();
+    const tops = t.top;
+    for (let x = 4; x < t.width - 8; x++) {
+      const top = tops[x];
+      if (top === null || top < 20) continue;
+      let flat = true;
+      for (let d = 1; d <= 6; d++) if (tops[x + d] !== top) flat = false;
+      if (!flat) continue;
+      const px = x * 16 + 8;
+      if (enemies.some((e) => Math.abs(e.x - px) < 160)) continue;
+      const standY = top * 16 - 16;
+      const camY = Math.floor(standY) - 88;
+      if (camY < 0 || camY > worldH - 270) continue;
+      return { x: px, standY, camY };
+    }
+    return null;
+  });
+  expect(spot).not.toBeNull();
+
+  await page.evaluate((s) => window.__hutan!.teleport!(s.x, s.standY), spot!);
+  await page.waitForFunction(() => window.__hutan?.getState?.().onGround === true, null, { timeout: 4000 });
+  await page.waitForTimeout(200);
+
+  await page.evaluate((camY) => {
+    const anyWin = window as any;
+    const scene = anyWin.__hutan.scene;
+    scene.cameras.main.scrollY = camY;
+    anyWin.__camRec = [];
+    anyWin.__camListener = () => {
+      const s = anyWin.__hutan.getState();
+      if (!s.player || s.dead) return;
+      anyWin.__camRec.push({ y: s.player.y, vy: s.player.vy, g: s.onGround, camY: s.camera.scrollY });
+    };
+    scene.events.on('postupdate', anyWin.__camListener);
+  }, spot!.camY);
+
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(140);
+    await page.keyboard.up('Space');
+    await page.waitForTimeout(520);
+  }
+
+  const frames = await page.evaluate(() => {
+    const anyWin = window as any;
+    anyWin.__hutan.scene.events.off('postupdate', anyWin.__camListener);
+    return anyWin.__camRec as Array<{ y: number; vy: number; g: boolean; camY: number }>;
+  });
+
+  expect(frames.length).toBeGreaterThan(120);
+  // Kamera tidak pernah bergerak vertikal: tidak saat lompat, tidak saat mendarat.
+  expect(new Set(frames.map((f) => f.camY)).size).toBe(1);
+  // Lompatan benar-benar terjadi (tap 140 ms memotong lompatan, puncak ~38 px).
+  expect(Math.max(...frames.map((f) => f.y)) - Math.min(...frames.map((f) => f.y))).toBeGreaterThan(30);
+});
+
 test('jatuh ke jurang mengurangi nyawa lalu respawn di titik awal', async ({ page }) => {
   await openGame(page, 1);
   const before = await state(page);

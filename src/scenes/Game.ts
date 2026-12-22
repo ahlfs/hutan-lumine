@@ -11,7 +11,7 @@ import { playEnemyDeath, playPlayerDeath } from '../systems/deathFx';
 import type { PlayerDeathCause } from '../systems/deathPlan';
 import { shouldStomp } from '../systems/encounterLogic';
 import { applyRevealTile, Glow } from '../systems/Glow';
-import { centerCamera, DEFAULT_DEADZONE, followCamera } from '../systems/cameraFollow';
+import { centerCamera, DEFAULT_DEADZONE, followCamera, VERTICAL_SETTLE_PX } from '../systems/cameraFollow';
 import { InputMap, keyboardSource } from '../systems/InputMap';
 import { buildTilemap, type CheckpointMarker, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
@@ -498,16 +498,22 @@ export class Game extends Phaser.Scene {
   /**
    * Ikuti pemain dengan deadzone integer. Scroll dihitung sendiri (bukan startFollow
    * ber-lerp) karena lerp + pembulatan piksel membuat pemain goyang 1 px di layar.
+   *
+   * Target memakai posisi render frame ini (`renderPos`) dan status menapak dari
+   * `motion.onGround` (bukan `blocked.down` yang masih basi di frame lompat/mendarat),
+   * lalu penyesuaian vertikal digeser bertahap supaya mendarat tidak melompatkan kamera.
    */
   private updateCamera(): void {
     if (!this.player || !this.parsed) return;
     const cam = this.cameras.main;
     const next = followCamera(
       { x: cam.scrollX, y: cam.scrollY },
-      { x: this.player.sprite.x, y: this.player.sprite.y },
+      this.player.renderPos(),
       this.cameraWorld(),
-      this.player.onGround,
+      this.player.motion.onGround,
       DEFAULT_DEADZONE,
+      { w: VIEW.w, h: VIEW.h },
+      VERTICAL_SETTLE_PX,
     );
     cam.scrollX = next.x;
     cam.scrollY = next.y;

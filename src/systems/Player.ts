@@ -50,6 +50,19 @@ export class Player {
     return body.blocked.down || body.touching.down;
   }
 
+  /**
+   * Posisi sprite yang akan digambar frame ini. Body sudah maju di step fisika,
+   * sedangkan sprite baru disinkronkan di postUpdate; kamera memakai posisi ini agar
+   * targetnya tidak tertinggal satu frame (penyebab kamera melompat saat mendarat).
+   */
+  renderPos(): { x: number; y: number } {
+    const body = this.sprite.body as Phaser.Physics.Arcade.Body;
+    return {
+      x: this.sprite.x + (body.position.x - body.prevFrame.x),
+      y: this.sprite.y + (body.position.y - body.prevFrame.y),
+    };
+  }
+
   update(dtMs: number, input: InputMap, canMove: boolean): void {
     const grounded = this.onGround;
     // Saat gerak dikunci tetap pakai stepMotion netral agar jatuh/gesekan tetap benar.

@@ -27,13 +27,20 @@ function clampScroll(x: number, y: number, world: CameraSize, view: CameraSize):
 }
 
 /**
+ * Penyesuaian vertikal saat pemain menapak digeser bertahap, maksimal sekian piksel
+ * per frame. Mendarat di pijakan yang lebih tinggi tidak membuat layar melompat sekali
+ * jalan: kamera menyusul pelan selama beberapa frame.
+ */
+export const VERTICAL_SETTLE_PX = 2;
+
+/**
  * Geser scroll kamera (integer) seminimal mungkin agar `target` tetap di dalam deadzone.
  * Semua hitungan memakai `Math.floor` pada target — sama dengan pembulatan sprite di
  * renderer — sehingga posisi pemain di layar stabil (tanpa jitter 1 px).
  *
  * Vertikal hanya diperbarui saat `grounded` (atau saat pemain jatuh melewati tepi
  * bawah): kamera tidak pernah naik mengikuti lompatan, jadi lompatan tidak membuat
- * seluruh layar ikut bergoyang.
+ * seluruh layar ikut bergoyang. `verticalStep` membatasi langkah vertikal saat menapak.
  */
 export function followCamera(
   scroll: CameraPoint,
@@ -42,6 +49,7 @@ export function followCamera(
   grounded = true,
   deadzone: CameraSize = DEFAULT_DEADZONE,
   view: CameraSize = { w: VIEW.w, h: VIEW.h },
+  verticalStep = Number.POSITIVE_INFINITY,
 ): CameraPoint {
   const halfW = Math.floor(view.w / 2);
   const halfH = Math.floor(view.h / 2);
@@ -57,12 +65,19 @@ export function followCamera(
   else if (tx - sx > halfW + dzW) sx = tx - (halfW + dzW);
 
   const screenY = ty - sy;
-  if (grounded) {
-    if (screenY < halfH - dzH) sy = ty - (halfH - dzH);
-    else if (screenY > halfH + dzH) sy = ty - (halfH + dzH);
-  } else if (screenY > halfH + dzH) {
-    // Jatuh melewati tepi bawah: kamera ikut turun agar pemain tetap terlihat.
-    sy = ty - (halfH + dzH);
+  if (!grounded) {
+    if (screenY > halfH + dzH) {
+      // Jatuh melewati tepi bawah: kamera ikut turun agar pemain tetap terlihat.
+      sy = ty - (halfH + dzH);
+    }
+  } else {
+    let want = sy;
+    if (screenY < halfH - dzH) want = ty - (halfH - dzH);
+    else if (screenY > halfH + dzH) want = ty - (halfH + dzH);
+    if (want !== sy) {
+      const step = Math.min(Math.abs(want - sy), Math.max(1, verticalStep));
+      sy += Math.sign(want - sy) * step;
+    }
   }
 
   return clampScroll(sx, sy, world, view);
