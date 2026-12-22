@@ -8,7 +8,7 @@ import { unlockNext, MAX_LEVELS } from '../systems/progress';
 import { saveScore } from '../systems/records';
 import { InputMap, keyboardSource } from '../systems/InputMap';
 import { addBitmapText, addShadowText } from '../ui/bitmapText';
-import { addFireflies, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
+import { addFireflies, addHalo, addLanternGlyph, addShade, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
 
 const LAYOUT = {
   panelY: 132,
@@ -57,6 +57,9 @@ export class LevelClear extends Phaser.Scene {
   private optionBgs: Phaser.GameObjects.Graphics[] = [];
   private optionTexts: Phaser.GameObjects.BitmapText[] = [];
   private marker!: Phaser.GameObjects.BitmapText;
+  private bgFar!: Phaser.GameObjects.TileSprite;
+  private bgMid!: Phaser.GameObjects.TileSprite;
+  private bgNear!: Phaser.GameObjects.TileSprite;
 
   constructor() {
     super('LevelClear');
@@ -85,34 +88,32 @@ export class LevelClear extends Phaser.Scene {
     this.unlocked = unlockNext(storage, this.level, MAX_LEVELS);
     if (storage && this.total > 0) saveScore(storage, String(this.level), 'ANON', this.total);
 
-    this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[0]), 0.84).setOrigin(0, 0);
-    addFireflies(this, { depth: -5, frequency: 240, scale: 0.8, lifespan: [2200, 4200] });
-    addVignette(this, 4);
+    this.buildBackdrop();
 
-    // Spora emas berjatuhan sebagai konfeti.
+    // Spora emas berjatuhan sebagai konfeti, di depan panel agar terasa hidup.
     for (const hex of [PALETTE[14], PALETTE[9], PALETTE[10]]) {
       this.add
         .particles(0, 0, FX.pixel, {
           x: { min: 12, max: VIEW.w - 12 },
           y: -4,
-          lifespan: { min: 2400, max: 3600 },
-          speedY: { min: 28, max: 64 },
+          lifespan: { min: 2600, max: 3800 },
+          speedY: { min: 26, max: 62 },
           speedX: { min: -12, max: 12 },
-          gravityY: 24,
+          gravityY: 22,
           scale: 1,
-          alpha: { start: 0.95, end: 0 },
-          frequency: 260,
+          alpha: { start: 0.9, end: 0 },
+          frequency: 300,
           quantity: 1,
           tint: colorOf(hex),
-          blendMode: 'NORMAL',
+          blendMode: 'ADD',
         })
-        .setDepth(6);
+        .setDepth(14);
     }
 
     const panel = this.add.graphics().setDepth(10);
     drawPanel(panel, VIEW.w / 2, LAYOUT.panelY, LAYOUT.panelW, LAYOUT.panelH, {
       fill: colorOf(PALETTE[1]),
-      fillAlpha: 0.95,
+      fillAlpha: 0.88,
       border: colorOf(PALETTE[3]),
       accent: colorOf(PALETTE[8]),
       accentAlpha: 0.65,
@@ -222,6 +223,14 @@ export class LevelClear extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     this.audio.update(delta);
+    if (this.bgFar) {
+      this.bgFar.tilePositionX += delta * 0.007;
+      this.bgMid.tilePositionX += delta * 0.014;
+      this.bgNear.tilePositionX += delta * 0.026;
+      const drift = Math.sin(this.time.now / 2800);
+      this.bgFar.tilePositionY = Math.round(drift * 2);
+      this.bgMid.tilePositionY = Math.round(drift * 1);
+    }
     this.inputMap.update();
     if (this.time.now - this.openedAt < 180) return;
 
@@ -235,6 +244,73 @@ export class LevelClear extends Phaser.Scene {
       if (this.hasNext && this.selected === 0) this.nextLevel();
       else this.toTitle();
     }
+  }
+
+  private buildBackdrop(): void {
+    const hasLayers =
+      this.textures.exists('bg_far') && this.textures.exists('bg_mid') && this.textures.exists('bg_near');
+    if (hasLayers) {
+      this.bgFar = this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_far', 'bg_far_0')
+        .setOrigin(0, 0)
+        .setDepth(-30)
+        .setAlpha(0.78);
+      this.bgMid = this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_mid', 'bg_mid_0')
+        .setOrigin(0, 0)
+        .setDepth(-29)
+        .setAlpha(0.92);
+      addShade(this, -28);
+      this.bgNear = this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_near', 'bg_near_0')
+        .setOrigin(0, 0)
+        .setDepth(-27)
+        .setAlpha(0.8);
+    } else {
+      this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[1])).setOrigin(0, 0).setDepth(-30);
+    }
+
+    // Berkas cahaya dari atas, di belakang panel.
+    const beam = addHalo(this, VIEW.w / 2, -20, PALETTE[8], 6.4, 0.2, -26);
+    beam.setScale(6.4, 3.6);
+    this.tweens.add({
+      targets: beam,
+      alpha: 0.34,
+      duration: 1900,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    // Kerudung gelap tipis supaya panel terbaca tanpa menutup hutan.
+    this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[0]), 0.36).setOrigin(0, 0).setDepth(-25);
+    addVignette(this, -24);
+
+    // Dua lentera menggantung di sisi kiri dan kanan panel.
+    const rope = this.add.graphics().setDepth(-23);
+    rope.lineStyle(1, colorOf(PALETTE[14]), 0.7);
+    for (const lx of [42, VIEW.w - 42]) {
+      rope.lineBetween(lx, 0, lx, 118);
+      const lantern = addLanternGlyph(this, lx, 128, 2).setDepth(-21);
+      this.tweens.add({
+        targets: lantern,
+        y: 131,
+        duration: 1500,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
+
+    addFireflies(this, { depth: -23, frequency: 260, scale: 0.85, lifespan: [2600, 5200] });
+    addFireflies(this, {
+      depth: -20,
+      frequency: 460,
+      scale: 0.65,
+      lifespan: [2000, 4200],
+      y0: 70,
+      y1: 250,
+    });
   }
 
   private buildButton(x: number, index: number, label: string, onClick: () => void): Phaser.GameObjects.Container {
