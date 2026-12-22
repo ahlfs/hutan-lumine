@@ -75,9 +75,10 @@ export class Boss {
     (sprite.body as Phaser.Physics.Arcade.Body).moves = false;
   }
 
-  update(dtMs: number, inLight: boolean): BossStep {
+  /** `awake`: pemain sudah masuk jangkauan arena; sebelum itu boss diam (tidak menembak). */
+  update(dtMs: number, inLight: boolean, awake = true): BossStep {
     const step: BossStep = { hit: false, shot: false, died: false };
-    if (this.dead) return step;
+    if (this.dead || !awake) return step;
 
     this.cooldownMs -= dtMs;
     if (this.cooldownMs <= 0) {

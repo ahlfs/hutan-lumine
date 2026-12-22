@@ -1,5 +1,6 @@
 import type { LevelData } from './schema';
-import { devLevel } from './devLevel';
+import { level1 } from './level1';
+import { level2 } from './level2';
+import { level3 } from './level3';
 
-// Level uji sementara; Task 14 mengganti daftar ini dengan level1..level3.
-export const LEVELS: LevelData[] = [devLevel];
+export const LEVELS: LevelData[] = [level1, level2, level3];

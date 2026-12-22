@@ -21,6 +21,7 @@ import type { HudData } from './HUD';
 const PARALLAX = { far: 0.2, mid: 0.5, near: 0.8 } as const;
 const CAMERA = { followLerp: 0.15, deadzoneW: 48, deadzoneH: 32 } as const;
 const SHOT_LIFETIME_MS = 5000;
+const BOSS_AWAKE_PX = 420;
 
 export class Game extends Phaser.Scene {
   private level = 1;
@@ -359,11 +360,14 @@ export class Game extends Phaser.Scene {
     if (this.boss && !this.boss.dead) {
       const b = this.boss.sprite;
       const lit = this.glow.active && this.glow.lightsEntity({ x: b.x, y: b.y });
-      const step = this.boss.update(dtMs, lit);
+      const awake = Math.abs(b.x - this.player.sprite.x) < BOSS_AWAKE_PX;
+      const step = this.boss.update(dtMs, lit, awake);
       if (step.hit) this.audio.play('boss_hit');
       if (step.died) {
         b.destroy();
         this.run = defeatBoss(this.run);
+        for (const shot of this.shots) if (shot.active) shot.destroy();
+        this.shots = [];
       }
       if (step.shot) this.fireBossShot(b);
       if (!this.boss.dead && this.physics.overlap(this.player.sprite, b)) this.takeHit();
@@ -522,6 +526,7 @@ export class Game extends Phaser.Scene {
         enemies: this.slimes.filter((s) => s.alive).length + this.moths.filter((m) => m.alive).length,
         bossHits: this.boss ? this.boss.hits : null,
         bossAlive: this.hasBoss ? !!this.boss && !this.boss.dead : null,
+        shots: this.shots.filter((s) => s.active).map((s) => ({ x: s.x, y: s.y })),
         energy: this.glow ? Math.round(this.glow.state.energy * 100) / 100 : null,
         glowOn: this.glow ? this.glow.active : false,
         glowLocked: this.glow ? this.glow.state.locked : false,
@@ -546,6 +551,46 @@ export class Game extends Phaser.Scene {
           (this.tilemap?.spawned.spores ?? [])
             .filter((s) => s.active)
             .map((s) => ({ x: s.x, y: s.y })),
+        startLevel: (level: number) => this.scene.restart({ level }),
+        probe: () => {
+          if (!this.player || !this.parsed) return null;
+          const b = this.player.sprite.body as Phaser.Physics.Arcade.Body;
+          const tx = Math.floor(this.player.sprite.x / TILE);
+          const ty = Math.floor(this.player.sprite.y / TILE);
+          const around: string[] = [];
+          for (let dy = -2; dy <= 3; dy++) {
+            let row = '';
+            for (let dx = -2; dx <= 2; dx++) row += this.parsed.tiles[ty + dy]?.[tx + dx]?.[0] ?? '?';
+            around.push(row);
+          }
+          return {
+            sprite: { x: this.player.sprite.x, y: this.player.sprite.y },
+            body: {
+              x: b.x, y: b.y, w: b.width, h: b.height, bottom: b.bottom, right: b.right,
+              blocked: { ...b.blocked }, touching: { ...b.touching }, velocity: { x: b.velocity.x, y: b.velocity.y },
+            },
+            cell: { tx, ty },
+            around,
+          };
+        },
+        bossPos: () =>
+          this.boss && !this.boss.dead ? { x: this.boss.sprite.x, y: this.boss.sprite.y } : null,
+        terrain: () => {
+          if (!this.parsed) return null;
+          const { tiles, data } = this.parsed;
+          const top: (number | null)[] = [];
+          for (let x = 0; x < data.width; x++) {
+            let t: number | null = null;
+            for (let y = 0; y < data.height; y++) {
+              if (tiles[y][x] === 'solid') {
+                t = y;
+                break;
+              }
+            }
+            top.push(t);
+          }
+          return { width: data.width, height: data.height, top };
+        },
       },
     );
   }

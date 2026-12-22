@@ -1,0 +1,175 @@
+import { test, expect, type Page } from '@playwright/test';
+
+declare global {
+  interface Window {
+    __hutan?: {
+      getState: () => Record<string, any>;
+      teleport?: (x: number, y: number) => void;
+      enemyPos?: () => Array<{ kind: string; x: number; y: number }>;
+      sporePos?: () => Array<{ x: number; y: number }>;
+      bossPos?: () => { x: number; y: number } | null;
+      terrain?: () => { width: number; height: number; top: Array<number | null> };
+    };
+  }
+}
+
+const state = (page: Page): Promise<Record<string, any>> =>
+  page.evaluate(() => (window.__hutan?.getState?.() ?? {}) as Record<string, any>);
+const waitScene = (page: Page, key: string, timeout = 12_000) =>
+  page.waitForFunction((k) => window.__hutan?.getState?.().sceneKey === k, key, { timeout });
+
+async function tap(page: Page, key: string, ms = 140): Promise<void> {
+  await page.keyboard.down(key);
+  await page.waitForTimeout(ms);
+  await page.keyboard.up(key);
+}
+
+async function openGame(page: Page, level = 1): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('hutan-lumina.progress.v1', JSON.stringify({ unlocked: 3 }));
+  });
+  await page.goto('/?debug=1');
+  await waitScene(page, 'Title', 20_000);
+  for (let i = 1; i < level; i++) await tap(page, 'ArrowRight', 100);
+  await tap(page, 'Enter');
+  await waitScene(page, 'Game');
+  await page.waitForTimeout(300);
+}
+
+test('title → mulai → bergerak dan meloncat', async ({ page }) => {
+  await openGame(page, 1);
+  const start = await state(page);
+  expect(start.sceneKey).toBe('Game');
+
+  await page.keyboard.down('ArrowRight');
+  await page.waitForTimeout(300);
+  await page.keyboard.up('ArrowRight');
+  const right = await state(page);
+  expect(right.player.x - start.player.x).toBeGreaterThan(20);
+
+  const groundY = right.player.y;
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(200);
+  await page.keyboard.up('Space');
+  let minY = groundY;
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(30);
+    const s = await state(page);
+    if (s.player.y < minY) minY = s.player.y;
+  }
+  expect(groundY - minY).toBeGreaterThan(20);
+});
+
+test('glow: energi turun saat ditahan, regen saat dilepas (level 2 gelap)', async ({ page }) => {
+  await openGame(page, 2);
+  const before = await state(page);
+  await page.keyboard.down('x');
+  await page.waitForTimeout(500);
+  const during = await state(page);
+  await page.keyboard.up('x');
+  await page.waitForTimeout(700);
+  const after = await state(page);
+
+  expect(before.energy).toBeGreaterThan(95);
+  expect(during.glowOn).toBe(true);
+  expect(before.energy - during.energy).toBeGreaterThanOrEqual(8);
+  expect(before.energy - during.energy).toBeLessThanOrEqual(16);
+  expect(during.glowRadius).toBeGreaterThanOrEqual(90);
+  expect(after.energy).toBeGreaterThan(during.energy);
+});
+
+test('spora menambah skor, musuh mengurangi nyawa, respawn di checkpoint', async ({ page }) => {
+  await openGame(page, 2);
+  const spore = (await page.evaluate(() => window.__hutan!.sporePos?.() ?? []))[0];
+  expect(spore).toBeTruthy();
+  await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [spore.x, spore.y]);
+  await page.waitForTimeout(300);
+  expect((await state(page)).score).toBeGreaterThanOrEqual(100);
+  const before = await state(page);
+  const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+  expect(slime).toBeTruthy();
+  await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+  await page.waitForFunction((lives) => (window.__hutan?.getState?.().lives ?? 99) < lives, before.lives, {
+    timeout: 6_000,
+  });
+  const hit = await state(page);
+  expect(hit.lives).toBe(before.lives - 1);
+  await page.waitForFunction(() => window.__hutan?.getState?.().dead === false, null, { timeout: 4_000 });
+});
+
+test('pause ESC membuka JEDA lalu ESC lagi kembali ke Game', async ({ page }) => {
+  await openGame(page, 1);
+  await tap(page, 'Escape');
+  await waitScene(page, 'Pause');
+  await page.waitForTimeout(260);
+  await tap(page, 'Escape');
+  await waitScene(page, 'Game');
+  const s = await state(page);
+  expect(s.lives).toBe(3);
+});
+
+test('level clear: portal membuka level berikutnya dan menyimpan rekor', async ({ page }) => {
+  await openGame(page, 1);
+  const portal = await page.evaluate(() => window.__hutan!.terrain!());
+  expect(portal).toBeTruthy();
+  // Portal level 1 ada di kolom lebar-5; posisinya diambil dari entity lewat teleport ke ujung level.
+  const width = portal!.width;
+  const top = portal!.top;
+  const px = (width - 5) * 16 + 8;
+  let groundRow = top[width - 5];
+  // turunkan sedikit agar overlap dengan portal yang berdiri di atas tanah
+  await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [px, (groundRow as number) * 16 - 24]);
+  await waitScene(page, 'LevelClear', 8_000);
+  const clear = await state(page);
+  expect(clear.level).toBe(1);
+  expect(clear.bonus).toBe(1500);
+  const progress = await page.evaluate(() => window.localStorage.getItem('hutan-lumina.progress.v1'));
+  expect(JSON.parse(progress ?? '{}').unlocked).toBe(2);
+  const records = await page.evaluate(() => window.localStorage.getItem('hutan-lumina.records.v1'));
+  expect(records).toContain('1500');
+});
+
+test('game over: tiga kali kena lalu retry mengembalikan 3 nyawa', async ({ page }) => {
+  await openGame(page, 1);
+  const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+  expect(slime).toBeTruthy();
+  for (let i = 0; i < 4; i++) {
+    const s = await state(page);
+    if (s.sceneKey === 'GameOver') break;
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    await page.waitForTimeout(2300);
+  }
+  await waitScene(page, 'GameOver', 8_000);
+  await tap(page, 'Enter');
+  await waitScene(page, 'Game');
+  expect((await state(page)).lives).toBe(3);
+});
+
+test.describe('mobile', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  test('tombol sentuh muncul dan menggerakkan pemain di layar potret', async ({ page }) => {
+    await openGame(page, 1);
+    await expect(page.locator('#touch button')).toHaveCount(4);
+    const x0 = (await state(page)).player.x;
+    await page.locator('[data-touch="right"]').dispatchEvent('pointerdown');
+    await page.waitForTimeout(400);
+    await page.locator('[data-touch="right"]').dispatchEvent('pointerup');
+    await page.waitForTimeout(100);
+    expect((await state(page)).player.x - x0).toBeGreaterThan(20);
+
+    const layout = await page.evaluate(() => ({
+      sw: document.documentElement.scrollWidth,
+      sh: document.documentElement.scrollHeight,
+      iw: window.innerWidth,
+      ih: window.innerHeight,
+    }));
+    expect(layout.sw).toBeLessThanOrEqual(layout.iw);
+    expect(layout.sh).toBeLessThanOrEqual(layout.ih);
+  });
+});
+
+test('desktop: tidak ada tombol sentuh', async ({ page }) => {
+  await openGame(page, 1);
+  await expect(page.locator('#touch button')).toHaveCount(0);
+});

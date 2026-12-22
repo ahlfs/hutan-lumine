@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createMotion, stepMotion, type MotionState } from '../src/systems/playerPhysics';
 import { TUNING } from '../src/config';
-import { devLevel } from '../src/levels/devLevel';
-import { parseLevel } from '../src/levels/schema';
 
 const inp = (
   o: Partial<{ left: boolean; right: boolean; jumpPressed: boolean; jumpHeld: boolean }> = {},
@@ -62,19 +60,5 @@ describe('gerak pemain (murni)', () => {
     expect(s.vy).toBeGreaterThan(0);
     s = stepMotion(s, inp({ jumpHeld: true }), 16, TUNING, true);
     expect(s.vy).toBeLessThan(0);
-  });
-});
-
-describe('level uji', () => {
-  it('devLevel valid dan punya semua entity wajib', () => {
-    const parsed = parseLevel(devLevel);
-    expect(parsed.tiles[0]).toHaveLength(devLevel.width);
-    expect(devLevel.rows.every((r) => r.length === devLevel.width)).toBe(true);
-    const types = devLevel.entities.map((e) => e.type);
-    expect(types).toContain('player_start');
-    expect(types).toContain('enemy_slime');
-    expect(types).toContain('spore');
-    expect(types).toContain('checkpoint');
-    expect(types).toContain('goal_portal');
   });
 });
