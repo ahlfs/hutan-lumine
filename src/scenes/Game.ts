@@ -1,18 +1,23 @@
 import Phaser from 'phaser';
-import { TILE, VIEW } from '../config';
+import { TILE, TUNING, VIEW } from '../config';
 import { exposeDebug } from '../debug';
 import { LEVELS } from '../levels';
 import { parseLevel, type LevelData, type ParsedLevel } from '../levels/schema';
 import { colorOf, PALETTE } from '../palette';
 import { BGM_FILES, createAudioBus, type AudioBus, type BgmName } from '../systems/AudioBus';
-import { InputMap, keyboardSource } from '../systems/InputMap';
+import { collectSpore, defeatBoss, portalOpen, shadeKill, stompEnemy } from '../systems/Collectibles';
+import { Boss, Moth, MovingPlatform, Slime } from '../systems/Enemy';
+import { shadeTimer, shouldStomp } from '../systems/encounterLogic';
 import { applyRevealTile, Glow } from '../systems/Glow';
+import { InputMap, keyboardSource } from '../systems/InputMap';
 import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
+import { clearBonus, createRun, hit, type RunState } from '../systems/run';
 import { addBitmapText } from '../ui/bitmapText';
 
 const PARALLAX = { far: 0.2, mid: 0.5, near: 0.8 } as const;
 const CAMERA = { followLerp: 0.15, deadzoneW: 48, deadzoneH: 32 } as const;
+const SHOT_LIFETIME_MS = 5000;
 
 export class Game extends Phaser.Scene {
   private level = 1;
@@ -27,6 +32,26 @@ export class Game extends Phaser.Scene {
   private bgMid!: Phaser.GameObjects.TileSprite;
   private bgNear!: Phaser.GameObjects.TileSprite;
 
+  private run: RunState = createRun();
+  private spawnPoint = { x: 0, y: 0 };
+  private checkpointPoint: { x: number; y: number } | null = null;
+  private invulnUntil = 0;
+  private dead = false;
+  private respawnAt = 0;
+  private cleared = false;
+  private clearAt = 0;
+  private worldH = 0;
+  private prevBottom = 0;
+  private prevVy = 0;
+  private prevOnGround = true;
+
+  private slimes: Slime[] = [];
+  private moths: Moth[] = [];
+  private platforms: MovingPlatform[] = [];
+  private boss: Boss | null = null;
+  private hasBoss = false;
+  private shots: Phaser.Physics.Arcade.Sprite[] = [];
+
   constructor() {
     super('Game');
   }
@@ -38,6 +63,24 @@ export class Game extends Phaser.Scene {
     this.player = null;
     this.tilemap = null;
     this.glow = null;
+    this.run = createRun();
+    this.spawnPoint = { x: 0, y: 0 };
+    this.checkpointPoint = null;
+    this.invulnUntil = 0;
+    this.dead = false;
+    this.respawnAt = 0;
+    this.cleared = false;
+    this.clearAt = 0;
+    this.worldH = 0;
+    this.prevBottom = 0;
+    this.prevVy = 0;
+    this.prevOnGround = true;
+    this.slimes = [];
+    this.moths = [];
+    this.platforms = [];
+    this.boss = null;
+    this.hasBoss = false;
+    this.shots = [];
   }
 
   create(): void {
@@ -45,15 +88,7 @@ export class Game extends Phaser.Scene {
     const kb = this.input.keyboard;
     this.inputMap = new InputMap(kb ? keyboardSource(kb) : null);
 
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.audio.stopAll();
-      this.inputMap.reset();
-      this.glow?.destroy();
-      this.glow = null;
-      this.player = null;
-      this.parsed = null;
-      this.tilemap = null;
-    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.teardown());
 
     if (LEVELS.length === 0) {
       this.showMissingLevel();
@@ -73,12 +108,40 @@ export class Game extends Phaser.Scene {
     this.audio.update(delta);
 
     if (!this.parsed || !this.player) return;
+    const now = this.time.now;
+
+    if (this.dead) {
+      this.player.update(delta, this.inputMap, false);
+      if (now >= this.respawnAt) this.doRespawn();
+      return;
+    }
+
+    if (this.cleared) {
+      this.player.update(delta, this.inputMap, false);
+      if (now >= this.clearAt) this.finishLevel();
+      return;
+    }
 
     this.player.update(delta, this.inputMap, true);
     if (this.glow) {
       this.glow.update(delta, this.inputMap.glowHeld, this.player.sprite.x, this.player.sprite.y);
       this.player.setGlowing(this.glow.active);
     }
+
+    const motion = this.player.motion;
+    const body = this.player.sprite.body as Phaser.Physics.Arcade.Body;
+    if (motion.vy < -100 && this.prevVy >= -100) this.audio.play('jump');
+    if (this.player.onGround && !this.prevOnGround) this.audio.play('land');
+    this.prevVy = motion.vy;
+
+    this.updatePlatforms(delta);
+    this.interactEnemies(delta);
+    this.updateShots();
+    this.updateInvuln(now);
+    this.checkFall();
+
+    this.prevOnGround = this.player.onGround;
+    this.prevBottom = body.bottom;
 
     const cam = this.cameras.main;
     this.bgFar.tilePositionX = cam.scrollX * PARALLAX.far;
@@ -110,12 +173,14 @@ export class Game extends Phaser.Scene {
   private buildWorld(data: LevelData): void {
     this.parsed = parseLevel(data);
     const worldW = data.width * data.tile;
-    const worldH = data.height * data.tile;
+    this.worldH = data.height * data.tile;
 
-    this.physics.world.setBounds(0, 0, worldW, worldH);
+    this.physics.world.setBounds(0, 0, worldW, this.worldH);
 
     this.tilemap = buildTilemap(this, this.parsed);
-    const start = this.tilemap.spawned.playerStart;
+    const spawned = this.tilemap.spawned;
+    const start = spawned.playerStart;
+    this.spawnPoint = { x: start.x, y: start.y };
     this.player = new Player(this, start.x, start.y);
 
     this.glow = new Glow(this, this.cameras.main, data.darkZones);
@@ -135,23 +200,256 @@ export class Game extends Phaser.Scene {
       });
       revealImages.push(img);
     }
-    this.glow.setHiddenEntities(this.tilemap.spawned.hiddenSpores);
+    this.glow.setHiddenEntities(spawned.hiddenSpores);
+
+    this.slimes = spawned.slimes.map((s) => new Slime(s));
+    this.moths = spawned.moths.map((s) => new Moth(s));
+    this.boss = spawned.boss ? new Boss(spawned.boss) : null;
+    this.hasBoss = spawned.boss !== null;
+    this.platforms = spawned.movingPlatforms.map(
+      (p) => new MovingPlatform(p, Number(p.getData('dx') ?? 0), Number(p.getData('dy') ?? 0)),
+    );
 
     this.physics.add.collider(this.player.sprite, this.tilemap.solids);
     this.physics.add.collider(this.player.sprite, this.tilemap.oneway);
-    if (revealImages.length > 0) {
-      this.physics.add.collider(this.player.sprite, revealImages);
+    if (revealImages.length > 0) this.physics.add.collider(this.player.sprite, revealImages);
+    for (const plat of this.platforms) this.physics.add.collider(this.player.sprite, plat.sprite);
+
+    const onSpore = (_p: unknown, obj: unknown) => this.collectSporeSprite(obj as Phaser.Physics.Arcade.Sprite);
+    for (const spore of spawned.spores) this.physics.add.overlap(this.player.sprite, spore, onSpore);
+    for (const spore of spawned.hiddenSpores) this.physics.add.overlap(this.player.sprite, spore, onSpore);
+    for (const cp of spawned.checkpoints) {
+      this.physics.add.overlap(this.player.sprite, cp, () => this.activateCheckpoint(cp));
+    }
+    if (spawned.portal) {
+      const portal = spawned.portal;
+      this.physics.add.overlap(this.player.sprite, portal, () => this.tryEnterPortal());
+    }
+    if (this.tilemap.hazards) {
+      this.physics.add.overlap(this.player.sprite, this.tilemap.hazards, () => this.takeHit());
     }
 
     const cam = this.cameras.main;
     cam.setZoom(1);
-    cam.setBounds(0, 0, worldW, worldH);
+    cam.setBounds(0, 0, worldW, this.worldH);
     cam.setDeadzone(CAMERA.deadzoneW, CAMERA.deadzoneH);
     cam.startFollow(this.player.sprite, true, CAMERA.followLerp, CAMERA.followLerp);
 
     if (data.music && data.music in BGM_FILES) {
       this.audio.music(data.music as BgmName);
     }
+  }
+
+  private collectSporeSprite(spore: Phaser.Physics.Arcade.Sprite): void {
+    if (!spore.active || !this.glow || !this.player) return;
+    const res = collectSpore(this.run, this.glow.state.energy);
+    this.run = res.run;
+    this.glow.addEnergy(res.energy - this.glow.state.energy);
+    spore.destroy();
+    this.audio.play('spore');
+  }
+
+  private activateCheckpoint(cp: Phaser.Physics.Arcade.Sprite): void {
+    if (cp.getData('active') === true) return;
+    cp.setData('active', true);
+    cp.play('checkpoint', true);
+    this.checkpointPoint = { x: cp.x, y: cp.y };
+    this.audio.play('checkpoint');
+  }
+
+  private tryEnterPortal(): void {
+    if (this.cleared) return;
+    if (!portalOpen(this.hasBoss, this.boss !== null && !this.boss.dead)) return;
+    this.cleared = true;
+    this.clearAt = this.time.now + TUNING.levelClearDelayMs;
+    this.audio.play('portal');
+  }
+
+  private finishLevel(): void {
+    const { bonus } = clearBonus(this.run);
+    this.audio.stopAll();
+    this.scene.start('LevelClear', {
+      level: this.level,
+      score: this.run.score,
+      bonus,
+      total: this.run.score + bonus,
+      lives: this.run.lives,
+    });
+  }
+
+  private updatePlatforms(dtMs: number): void {
+    if (!this.player) return;
+    const body = this.player.sprite.body as Phaser.Physics.Arcade.Body;
+    for (const plat of this.platforms) {
+      plat.update(dtMs);
+      const pb = plat.sprite.body as Phaser.Physics.Arcade.Body;
+      const riding =
+        this.player.onGround &&
+        Math.abs(body.bottom - pb.top) <= 3 &&
+        body.right > pb.left &&
+        body.left < pb.right;
+      if (riding) {
+        this.player.sprite.x += plat.sprite.x - plat.prevX;
+        this.player.sprite.y += plat.sprite.y - plat.prevY;
+      }
+    }
+  }
+
+  private interactEnemies(dtMs: number): void {
+    if (!this.player || !this.glow) return;
+    const body = this.player.sprite.body as Phaser.Physics.Arcade.Body;
+
+    const handle = (sprite: Phaser.Physics.Arcade.Sprite, shadeMs: number, onShade: () => void): number => {
+      const inLight = this.glow!.active && this.glow!.lightsEntity({ x: sprite.x, y: sprite.y });
+      const timer = shadeTimer(shadeMs, inLight, dtMs);
+      if (timer.hit) {
+        onShade();
+        return 0;
+      }
+      if (!sprite.active) return shadeMs;
+      if (this.physics.overlap(this.player!.sprite, sprite)) {
+        const enemyTop = (sprite.body as Phaser.Physics.Arcade.Body).top;
+        if (shouldStomp(this.player!.motion.vy, this.prevBottom, enemyTop, body.bottom)) {
+          this.stomp(sprite);
+          return 0;
+        }
+        this.takeHit();
+      }
+      return timer.ms;
+    };
+
+    for (const slime of this.slimes) {
+      if (!slime.alive) continue;
+      slime.update(dtMs);
+      slime.shadeMs = handle(slime.sprite, slime.shadeMs, () => {
+        slime.sprite.destroy();
+        this.run = shadeKill(this.run);
+        this.audio.play('stomp');
+      });
+    }
+
+    for (const moth of this.moths) {
+      if (!moth.alive) continue;
+      moth.update(dtMs);
+      moth.shadeMs = handle(moth.sprite, moth.shadeMs, () => {
+        moth.sprite.destroy();
+        this.run = shadeKill(this.run);
+        this.audio.play('stomp');
+      });
+    }
+
+    if (this.boss && !this.boss.dead) {
+      const b = this.boss.sprite;
+      const lit = this.glow.active && this.glow.lightsEntity({ x: b.x, y: b.y });
+      const step = this.boss.update(dtMs, lit);
+      if (step.hit) this.audio.play('boss_hit');
+      if (step.died) {
+        b.destroy();
+        this.run = defeatBoss(this.run);
+      }
+      if (step.shot) this.fireBossShot(b);
+      if (!this.boss.dead && this.physics.overlap(this.player.sprite, b)) this.takeHit();
+    }
+  }
+
+  private stomp(sprite: Phaser.Physics.Arcade.Sprite): void {
+    if (!this.player) return;
+    sprite.destroy();
+    this.player.motion = { ...this.player.motion, vy: -TUNING.stompBounce };
+    this.run = stompEnemy(this.run);
+    this.audio.play('stomp');
+  }
+
+  private fireBossShot(from: Phaser.Physics.Arcade.Sprite): void {
+    if (!this.player) return;
+    const shot = this.physics.add.sprite(from.x, from.y, 'spore', 'spin_0');
+    shot.setDepth(2).setTint(colorOf(PALETTE[11])).setScale(0.75);
+    (shot.body as Phaser.Physics.Arcade.Body).setAllowGravity(false);
+    const body = shot.body as Phaser.Physics.Arcade.Body;
+    body.setSize(8, 8, true);
+    const angle = Math.atan2(this.player.sprite.y - from.y, this.player.sprite.x - from.x);
+    body.setVelocity(Math.cos(angle) * TUNING.bossShotSpeed, Math.sin(angle) * TUNING.bossShotSpeed);
+    shot.setData('expireAt', this.time.now + SHOT_LIFETIME_MS);
+    this.shots.push(shot);
+  }
+
+  private updateShots(): void {
+    if (!this.player) return;
+    const now = this.time.now;
+    const alive: Phaser.Physics.Arcade.Sprite[] = [];
+    for (const shot of this.shots) {
+      if (!shot.active) continue;
+      if (now >= Number(shot.getData('expireAt') ?? 0)) {
+        shot.destroy();
+        continue;
+      }
+      if (this.physics.overlap(this.player.sprite, shot)) {
+        shot.destroy();
+        this.takeHit();
+        continue;
+      }
+      alive.push(shot);
+    }
+    this.shots = alive;
+  }
+
+  private updateInvuln(now: number): void {
+    if (!this.player) return;
+    if (now < this.invulnUntil) {
+      this.player.sprite.setAlpha(Math.floor(now / 100) % 2 === 0 ? 0.4 : 1);
+    } else if (this.player.sprite.alpha !== 1) {
+      this.player.sprite.setAlpha(1);
+    }
+  }
+
+  private checkFall(): void {
+    if (!this.player) return;
+    if (this.player.sprite.y > this.worldH + 48) this.takeHit(true);
+  }
+
+  private takeHit(force = false): void {
+    if (this.dead || this.cleared || !this.player) return;
+    const now = this.time.now;
+    if (!force && now < this.invulnUntil) return;
+
+    const res = hit(this.run);
+    this.run = res.state;
+    this.cameras.main.shake(80, 0.006);
+
+    if (res.gameOver) {
+      this.audio.play('death');
+      this.audio.stopAll();
+      this.scene.start('GameOver', { level: this.level, score: this.run.score });
+      return;
+    }
+
+    this.audio.play('hurt');
+    this.dead = true;
+    this.respawnAt = now + TUNING.respawnDelayMs;
+    this.player.sprite.setAlpha(0.35);
+    this.player.motion = { ...this.player.motion, vx: 0, vy: 0 };
+  }
+
+  private doRespawn(): void {
+    if (!this.player) return;
+    const p = this.checkpointPoint ?? this.spawnPoint;
+    this.player.respawn(p.x, p.y);
+    this.dead = false;
+    this.run = { ...this.run, dead: false };
+    this.invulnUntil = this.time.now + TUNING.invulnMs;
+    this.player.sprite.setAlpha(1);
+  }
+
+  private teardown(): void {
+    this.audio?.stopAll();
+    this.inputMap?.reset();
+    for (const shot of this.shots) shot.destroy();
+    this.shots = [];
+    this.glow?.destroy();
+    this.glow = null;
+    this.player = null;
+    this.parsed = null;
+    this.tilemap = null;
   }
 
   private showMissingLevel(): void {
@@ -177,6 +475,14 @@ export class Game extends Phaser.Scene {
             }
           : null,
         onGround: this.player ? this.player.onGround : false,
+        lives: this.run.lives,
+        score: this.run.score,
+        dead: this.dead,
+        cleared: this.cleared,
+        hasCheckpoint: this.checkpointPoint !== null,
+        enemies: this.slimes.filter((s) => s.alive).length + this.moths.filter((m) => m.alive).length,
+        bossHits: this.boss ? this.boss.hits : null,
+        bossAlive: this.hasBoss ? !!this.boss && !this.boss.dead : null,
         energy: this.glow ? Math.round(this.glow.state.energy * 100) / 100 : null,
         glowOn: this.glow ? this.glow.active : false,
         glowLocked: this.glow ? this.glow.state.locked : false,
@@ -188,7 +494,20 @@ export class Game extends Phaser.Scene {
         },
         missing: LEVELS.length === 0,
       }),
-      { scene: this, player: this.player },
+      {
+        scene: this,
+        player: this.player,
+        teleport: (x: number, y: number) => this.player?.respawn(x, y),
+        enemyPos: () =>
+          [
+            ...this.slimes.filter((s) => s.alive).map((s) => ({ kind: 'slime', x: s.sprite.x, y: s.sprite.y })),
+            ...this.moths.filter((m) => m.alive).map((m) => ({ kind: 'moth', x: m.sprite.x, y: m.sprite.y })),
+          ],
+        sporePos: () =>
+          (this.tilemap?.spawned.spores ?? [])
+            .filter((s) => s.active)
+            .map((s) => ({ x: s.x, y: s.y })),
+      },
     );
   }
 }

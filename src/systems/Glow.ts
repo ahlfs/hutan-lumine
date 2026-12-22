@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { TILE, VIEW } from '../config';
+import { TILE, TUNING, VIEW } from '../config';
 import type { DarkZone } from '../levels/schema';
 import { createEnergy, stepEnergy, type EnergyState } from './energy';
 import { circleIntersectsRect, stepGlowRadius } from './glowMath';
@@ -91,6 +91,11 @@ export class Glow {
 
   setDarkZones(zones: DarkZone[]): void {
     this.zones = zones;
+  }
+
+  /** Tambah energi (mis. dari spora) tanpa melewati batas maksimum. */
+  addEnergy(amount: number): void {
+    this.state = { ...this.state, energy: Math.min(TUNING.maxEnergy, this.state.energy + amount) };
   }
 
   registerReveal(tile: GlowRevealTile): void {
