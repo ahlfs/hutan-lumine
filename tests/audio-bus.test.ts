@@ -4,16 +4,19 @@ import {
   AUDIO_FILES,
   SFX_FILES,
   BGM_FILES,
-  MUSIC_FADE_MS,
+  SFX_VOLUME,
   MUSIC_VOLUME,
   type SoundLike,
   type SoundManagerLike,
 } from '../src/systems/AudioBus';
+import { MUSIC_FADE_IN_MS, MUSIC_FADE_OUT_MS, MusicDirector } from '../src/systems/MusicDirector';
 
 class FakeSound implements SoundLike {
   plays = 0;
   stops = 0;
+  destroys = 0;
   volume = 1;
+  private complete: Array<() => void> = [];
   play(): void {
     this.plays++;
   }
@@ -22,6 +25,17 @@ class FakeSound implements SoundLike {
   }
   setVolume(v: number): void {
     this.volume = v;
+  }
+  once(event: string, callback: () => void): void {
+    if (event === 'complete') this.complete.push(callback);
+  }
+  destroy(): void {
+    this.destroys++;
+  }
+  /** Simulasikan bunyi yang selesai diputar (Phaser memancarkan 'complete'). */
+  finish(): void {
+    for (const cb of this.complete) cb();
+    this.complete = [];
   }
 }
 
@@ -34,11 +48,12 @@ class FakeManager implements SoundManagerLike {
   }
 }
 
-describe('AudioBus', () => {
-  it('semua file sfx + bgm terdaftar (16 file)', () => {
+describe('AudioBus — SFX', () => {
+  it('semua file sfx + bgm terdaftar (13 sfx, 4 bgm)', () => {
     expect(Object.keys(SFX_FILES)).toHaveLength(13);
-    expect(Object.keys(BGM_FILES)).toHaveLength(3);
-    expect(Object.keys(AUDIO_FILES)).toHaveLength(16);
+    expect(Object.keys(BGM_FILES)).toHaveLength(4);
+    expect(Object.keys(AUDIO_FILES)).toHaveLength(17);
+    expect(BGM_FILES.bgm_gameover).toBe('assets/audio/bgm_gameover.wav');
     for (const path of Object.values(AUDIO_FILES)) {
       expect(path).toMatch(/^assets\/audio\/[a-z_]+\.wav$/);
     }
@@ -51,7 +66,17 @@ describe('AudioBus', () => {
     expect(mgr.created).toHaveLength(1);
     expect(mgr.created[0].key).toBe('jump');
     expect(mgr.created[0].snd.plays).toBe(1);
-    expect(mgr.created[0].snd.volume).toBe(1);
+    expect(mgr.created[0].snd.volume).toBe(SFX_VOLUME);
+  });
+
+  it('sfx sekali pakai: setelah selesai instance-nya dihancurkan', () => {
+    const mgr = new FakeManager();
+    const bus = new AudioBus(mgr);
+    bus.play('spore');
+    const snd = mgr.created[0].snd;
+    expect(snd.destroys).toBe(0);
+    snd.finish();
+    expect(snd.destroys).toBe(1);
   });
 
   it('play saat muted tidak memutar apa pun', () => {
@@ -65,120 +90,41 @@ describe('AudioBus', () => {
     bus.play('jump');
     expect(mgr.created).toHaveLength(1);
   });
+});
 
-  it('music: loop, mulai dari volume 0, fade-in 0.3 s', () => {
+describe('AudioBus — BGM lewat director bersama', () => {
+  it('bgm() memakai director yang diberikan, bukan state per bus', () => {
     const mgr = new FakeManager();
-    const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
+    const director = new MusicDirector(mgr);
+    const bus = new AudioBus(mgr, { director });
+    bus.bgm('bgm_forest');
     expect(mgr.created).toHaveLength(1);
     expect(mgr.created[0].key).toBe('bgm_forest');
     expect(mgr.created[0].config?.loop).toBe(true);
-    const snd = mgr.created[0].snd;
-    expect(snd.plays).toBe(1);
-    expect(snd.volume).toBe(0);
+    expect(director.playing).toBe('bgm_forest');
 
-    bus.update(MUSIC_FADE_MS / 2);
-    expect(snd.volume).toBeCloseTo(MUSIC_VOLUME / 2, 5);
-    bus.update(MUSIC_FADE_MS / 2);
-    expect(snd.volume).toBeCloseTo(MUSIC_VOLUME, 5);
-    bus.update(1000);
-    expect(snd.volume).toBeCloseTo(MUSIC_VOLUME, 5);
-  });
-
-  it('music dengan key sama tidak menambah suara baru', () => {
-    const mgr = new FakeManager();
-    const bus = new AudioBus(mgr);
-    bus.music('bgm_cave');
-    bus.music('bgm_cave');
-    bus.update(MUSIC_FADE_MS);
-    bus.music('bgm_cave');
+    // bus baru (scene baru) dengan director yang sama tidak me-restart lagu
+    const nextSceneBus = new AudioBus(mgr, { director });
+    nextSceneBus.bgm('bgm_forest');
     expect(mgr.created).toHaveLength(1);
   });
 
-  it('ganti music: yang lama fade-out lalu stop, yang baru fade-in', () => {
+  it('tanpa director eksplisit, bus membuat director sendiri', () => {
     const mgr = new FakeManager();
     const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
-    bus.update(MUSIC_FADE_MS);
-    const first = mgr.created[0].snd;
-
-    bus.music('bgm_boss');
-    expect(mgr.created).toHaveLength(2);
-    const second = mgr.created[1].snd;
-    expect(second.volume).toBe(0);
-
-    bus.update(MUSIC_FADE_MS / 2);
-    expect(first.volume).toBeCloseTo(MUSIC_VOLUME / 2, 5);
-    expect(first.stops).toBe(0);
-    expect(second.volume).toBeCloseTo(MUSIC_VOLUME / 2, 5);
-
-    bus.update(MUSIC_FADE_MS / 2);
-    expect(first.volume).toBeCloseTo(0, 5);
-    expect(first.stops).toBe(1);
-    expect(second.volume).toBeCloseTo(MUSIC_VOLUME, 5);
-
-    // setelah fade-out selesai, update berikutnya tidak memanggil stop lagi
-    bus.update(MUSIC_FADE_MS);
-    expect(first.stops).toBe(1);
+    bus.bgm('bgm_cave');
+    expect(bus.musicDirector.playing).toBe('bgm_cave');
+    bus.musicDirector.update(MUSIC_FADE_IN_MS);
+    expect(mgr.created[0].snd.volume).toBeCloseTo(MUSIC_VOLUME, 5);
   });
 
-  it('music(null) fade-out lalu stop tanpa membuat suara baru', () => {
+  it('setMusicDuck merendam volume lagu aktif', () => {
     const mgr = new FakeManager();
     const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
-    bus.update(MUSIC_FADE_MS);
-    const snd = mgr.created[0].snd;
-    bus.music(null);
-    expect(mgr.created).toHaveLength(1);
-    bus.update(MUSIC_FADE_MS);
-    expect(snd.stops).toBe(1);
-    expect(snd.volume).toBeCloseTo(0, 5);
-  });
-
-  it('setMuted(true) mem-fade music ke 0; unmute mem-fade naik lagi', () => {
-    const mgr = new FakeManager();
-    const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
-    bus.update(MUSIC_FADE_MS);
-    const snd = mgr.created[0].snd;
-    expect(snd.volume).toBeCloseTo(MUSIC_VOLUME, 5);
-
-    bus.setMuted(true);
-    bus.update(MUSIC_FADE_MS);
-    expect(snd.volume).toBeCloseTo(0, 5);
-    expect(snd.stops).toBe(0);
-
-    bus.setMuted(false);
-    bus.update(MUSIC_FADE_MS);
-    expect(snd.volume).toBeCloseTo(MUSIC_VOLUME, 5);
-  });
-
-  it('stopAll menghentikan music aktif dan yang sedang fade-out', () => {
-    const mgr = new FakeManager();
-    const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
-    bus.update(MUSIC_FADE_MS);
-    bus.music('bgm_cave');
-    bus.stopAll();
-    expect(mgr.created[0].snd.stops).toBe(1);
-    expect(mgr.created[1].snd.stops).toBe(1);
-    bus.update(MUSIC_FADE_MS);
-    expect(mgr.created[0].snd.stops).toBe(1);
-    expect(mgr.created[1].snd.stops).toBe(1);
-
-    // setelah stopAll, music key yang sama boleh dimulai lagi
-    bus.music('bgm_cave');
-    expect(mgr.created).toHaveLength(3);
-  });
-
-  it('update menerima delta tidak valid tanpa crash', () => {
-    const mgr = new FakeManager();
-    const bus = new AudioBus(mgr);
-    bus.music('bgm_forest');
-    bus.update(NaN);
-    bus.update(-50);
-    expect(mgr.created[0].snd.volume).toBe(0);
-    bus.update(Number.POSITIVE_INFINITY);
-    expect(mgr.created[0].snd.volume).toBe(0);
+    bus.bgm('bgm_cave');
+    bus.musicDirector.update(MUSIC_FADE_IN_MS);
+    bus.setMusicDuck(0.35);
+    bus.musicDirector.update(MUSIC_FADE_OUT_MS + MUSIC_FADE_IN_MS);
+    expect(mgr.created[0].snd.volume).toBeCloseTo(MUSIC_VOLUME * 0.35, 4);
   });
 });

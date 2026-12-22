@@ -286,6 +286,65 @@ test.describe('hero lentera & gua', () => {
   });
 });
 
+test.describe('musik lintas scene & ilustrasi kekalahan', () => {
+  test('BGM terus berbunyi saat pindah scene dan berganti ke tema kekalahan lewat crossfade', async ({ page }) => {
+    await openGame(page, 1);
+    await page.waitForTimeout(400);
+    const inGame = await state(page);
+    expect(inGame.music).toBe('bgm_forest');
+    expect(inGame.musicVolume).toBeGreaterThan(0.3);
+
+    const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+    expect(slime).toBeTruthy();
+    for (let i = 0; i < 5; i++) {
+      const s = await state(page);
+      if (s.sceneKey === 'GameOver') break;
+      await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+      await page.waitForTimeout(2300);
+    }
+    await waitScene(page, 'GameOver', 8_000);
+
+    // Ilustrasi kekalahan tampil (hero terkapar pada frame die_1).
+    const over = await state(page);
+    expect(over.illustration).toBe(true);
+    expect(over.heroFrame).toBe('die_1');
+    // Lagu tema kekalahan dipilih, bukan hening mendadak.
+    expect(over.music).toBe('bgm_gameover');
+    await page.waitForTimeout(700);
+    const faded = await state(page);
+    expect(faded.musicVolume).toBeGreaterThan(0.3);
+
+    // Ulang level: lagu kembali ke tema level tanpa jeda sunyi.
+    await tap(page, 'Enter');
+    await waitScene(page, 'Game');
+    await page.waitForTimeout(900);
+    const again = await state(page);
+    expect(again.music).toBe('bgm_forest');
+    expect(again.musicVolume).toBeGreaterThan(0.3);
+  });
+
+  test('jeda merendam musik lalu memulihkannya saat lanjut', async ({ page }) => {
+    await openGame(page, 1);
+    await page.waitForTimeout(700);
+    const normal = await state(page);
+    expect(normal.musicVolume).toBeGreaterThan(0.5);
+
+    await tap(page, 'Escape');
+    await waitScene(page, 'Pause');
+    await page.waitForTimeout(700);
+    const paused = await state(page);
+    expect(paused.music).toBe('bgm_forest');
+    expect(paused.musicDuck).toBeCloseTo(0.35, 2);
+    expect(paused.musicVolume).toBeLessThan(normal.musicVolume - 0.15);
+
+    await tap(page, 'Escape');
+    await waitScene(page, 'Game');
+    await page.waitForTimeout(900);
+    const resumed = await state(page);
+    expect(resumed.musicVolume).toBeGreaterThan(paused.musicVolume + 0.15);
+  });
+});
+
 test.describe('mobile', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 

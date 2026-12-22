@@ -138,11 +138,13 @@ export class Title extends Phaser.Scene {
     this.playEntrance();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.audio.stopAll();
       this.inputMap.reset();
     });
 
-    const startMusic = (): void => this.audio.music('bgm_forest');
+    // BGM milik game: kalau sudah pernah ada interaksi, lagu langsung jalan; kalau
+    // belum (autoplay policy), gestur pertama yang membunyikannya.
+    const startMusic = (): void => this.audio.bgm('bgm_forest');
+    startMusic();
     this.input.once('pointerdown', startMusic);
     kb?.once('keydown', startMusic);
 
@@ -154,11 +156,12 @@ export class Title extends Phaser.Scene {
       unlocked: this.unlocked,
       levels: this.levelNames.length,
       transitioning: this.starting,
+      music: this.audio.musicDirector.playing,
+      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
     }));
   }
 
   update(_time: number, delta: number): void {
-    this.audio.update(delta);
     this.bgFar.tilePositionX += delta * LAYOUT.scrollFar;
     this.bgMid.tilePositionX += delta * LAYOUT.scrollMid;
     this.bgNear.tilePositionX += delta * LAYOUT.scrollNear;

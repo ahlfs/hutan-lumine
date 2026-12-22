@@ -517,6 +517,60 @@ function buildBoss() {
 }
 
 // ---------------------------------------------------------------------------
+// BGM 4: game over — 24 s, 12 bars of 2 s (60 bpm 4/4), slow A-minor descent.
+// Low drone, wide sine pads and a falling bell motif with echoes: sparse and still.
+// ---------------------------------------------------------------------------
+const GAMEOVER_CHORDS = {
+  Am: { bass: 55.0, pad: [220.0, 261.63, 329.63] },
+  F: { bass: 43.65, pad: [174.61, 220.0, 261.63] },
+  C: { bass: 65.41, pad: [261.63, 329.63, 392.0] },
+  Em: { bass: 82.41, pad: [164.81, 196.0, 246.94] },
+};
+
+function buildGameOver() {
+  const b = newLoop(24);
+  const T = 24;
+  const barLen = 2.0;
+  const beat = 0.5;
+
+  addDrone(b, { freq: 55, kind: 'sine', gain: 0.17, lfoCycles: 2, lfoDepth: 0.3 });
+  addDrone(b, { freq: 55 + 1 / T, kind: 'sine', gain: 0.06, lfoCycles: 3, lfoDepth: 0.35 });
+  addNoiseWash(b, { gain: 0.035, fade: 3, lowpass: 320 });
+
+  const bars = ['Am', 'Am', 'F', 'F', 'C', 'C', 'Em', 'Em', 'F', 'F', 'Am', 'Am'];
+  bars.forEach((name, i) => {
+    const chord = GAMEOVER_CHORDS[name];
+    const t0 = i * barLen;
+    addTone(b, { t: t0, dur: barLen * 0.98, f0: chord.bass, kind: 'triangle', gain: 0.2, a: 0.25, d: 0.5, s: 0.65, r: 0.55 });
+    for (const f of chord.pad) {
+      addTone(b, { t: t0, dur: barLen * 0.98, f0: f, kind: 'sine', gain: 0.075, a: 0.4, d: 0.6, s: 0.6, r: 0.7 });
+      addTone(b, { t: t0, dur: barLen * 0.98, f0: f * 0.5, kind: 'triangle', gain: 0.04, a: 0.4, d: 0.6, s: 0.6, r: 0.7 });
+    }
+  });
+
+  // falling bell line: one note every bar and a half, stepping down the scale
+  const melody = [
+    [0, 1, 659.25], [0, 2.5, 587.33],
+    [2, 1, 523.25], [2, 2.5, 440.0],
+    [4, 1, 392.0], [4, 2.5, 440.0],
+    [6, 1, 329.63], [6, 2.5, 493.88],
+    [8, 1, 440.0], [8, 2.5, 349.23],
+    [10, 1, 329.63], [10, 2.5, 261.63],
+  ];
+  for (const [mBar, mBeat, f] of melody) {
+    const t = mBar * barLen + mBeat * beat;
+    const voices = [[0, 1], [0.25, 0.3], [0.5, 0.12]];
+    for (const [dt, mul] of voices) {
+      addTone(b, { t: t + dt, dur: 1.6, f0: f, kind: 'sine', gain: 0.3 * mul, a: 0.01, d: 0.55, s: 0.22, r: 0.7, decay: 0.9 });
+      addTone(b, { t: t + dt, dur: 1.4, f0: f, kind: 'triangle', gain: 0.08 * mul, a: 0.01, d: 0.45, s: 0.2, r: 0.6, decay: 0.7 });
+    }
+  }
+
+  b.data = circularLowpass(b.data, 2600, 3);
+  return b;
+}
+
+// ---------------------------------------------------------------------------
 // Sound specs (contract with test_synth.mjs and Task 8)
 // ---------------------------------------------------------------------------
 const SFX_SPECS = [
@@ -530,6 +584,7 @@ export const SOUND_SPECS = [
   { name: 'bgm_forest', dur: 32, loop: true },
   { name: 'bgm_cave', dur: 36, loop: true },
   { name: 'bgm_boss', dur: 40, loop: true },
+  { name: 'bgm_gameover', dur: 24, loop: true },
 ];
 
 // ---------------------------------------------------------------------------
@@ -577,7 +632,7 @@ export function synthesizeAll(outDir = OUT_DIR) {
   for (const spec of SOUND_SPECS) {
     let data;
     if (spec.loop) {
-      const b = spec.name === 'bgm_forest' ? buildForest() : spec.name === 'bgm_cave' ? buildCave() : buildBoss();
+      const b = spec.name === 'bgm_forest' ? buildForest() : spec.name === 'bgm_cave' ? buildCave() : spec.name === 'bgm_boss' ? buildBoss() : buildGameOver();
       data = b.data;
       // exact mean removal: a constant shift keeps the loop seam continuous
       let mean = 0;

@@ -127,7 +127,6 @@ export class Game extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     this.inputMap.update();
-    this.audio.update(delta);
 
     if (!this.parsed || !this.player) return;
     this.publishHud();
@@ -284,7 +283,7 @@ export class Game extends Phaser.Scene {
     this.snapCamera();
 
     if (data.music && data.music in BGM_FILES) {
-      this.audio.music(data.music as BgmName);
+      this.audio.bgm(data.music as BgmName);
     }
   }
 
@@ -330,7 +329,6 @@ export class Game extends Phaser.Scene {
 
   private finishLevel(): void {
     const { bonus } = clearBonus(this.run);
-    this.audio.stopAll();
     this.scene.start('LevelClear', {
       level: this.level,
       score: this.run.score,
@@ -557,7 +555,6 @@ export class Game extends Phaser.Scene {
   }
 
   private finishGameOver(): void {
-    this.audio.stopAll();
     this.scene.start('GameOver', { level: this.level, score: this.run.score });
   }
 
@@ -595,7 +592,6 @@ export class Game extends Phaser.Scene {
     this.scene.stop('HUD');
     this.touch?.destroy();
     this.touch = null;
-    this.audio?.stopAll();
     this.inputMap?.reset();
     for (const shot of this.shots) shot.destroy();
     this.shots = [];
@@ -651,6 +647,8 @@ export class Game extends Phaser.Scene {
           scrollX: this.cameras.main.scrollX,
           scrollY: this.cameras.main.scrollY,
         },
+        music: this.audio.musicDirector.playing,
+        musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
         missing: LEVELS.length === 0,
       }),
       {

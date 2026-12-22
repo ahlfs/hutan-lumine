@@ -5,22 +5,24 @@ import { colorOf, PALETTE } from '../palette';
 import { createAudioBus, type AudioBus } from '../systems/AudioBus';
 import { bestScore, saveScore } from '../systems/records';
 import { addShadowText } from '../ui/bitmapText';
-import { addFireflies, addVignette, drawPanel, ensureFxTextures } from '../ui/fx';
+import { addDefeatIllustration } from '../ui/defeatIllustration';
+import { addFireflies, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
 
 const MAX_NAME = 12;
 const DEFAULT_NAME = 'ANON';
 
 const LAYOUT = {
-  panelY: 122,
-  panelW: 300,
-  panelH: 204,
-  titleY: 40,
+  groundY: 100,
+  panelY: 181,
+  panelW: 316,
+  panelH: 152,
+  titleY: 110,
   titleSize: 24,
-  scoreY: 84,
-  bestY: 102,
-  nameY: 130,
-  hintY: 152,
-  buttonY: 194,
+  scoreY: 142,
+  bestY: 158,
+  nameY: 174,
+  hintY: 192,
+  buttonY: 220,
   buttonW: 116,
   buttonH: 24,
   buttonGap: 70,
@@ -35,7 +37,7 @@ function safeStorage(): Storage | null {
   }
 }
 
-/** Layar kalah: skor akhir, rekor, input nama (maks 12), simpan ke records, ulang / title. */
+/** Layar kalah: ilustrasi kekalahan, skor akhir, rekor, input nama (maks 12), ulang / title. */
 export class GameOver extends Phaser.Scene {
   private level = 1;
   private score = 0;
@@ -63,21 +65,33 @@ export class GameOver extends Phaser.Scene {
   create(): void {
     ensureFxTextures(this);
     this.audio = createAudioBus(this);
+    // Lagu tema hutan yang tadinya mengiringi level diganti perlahan ke tema
+    // kekalahan — tidak ada henti mendadak saat nyawa habis.
+    this.audio.bgm('bgm_gameover');
+    this.audio.setMusicDuck(1);
 
-    this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[0]), 0.86).setOrigin(0, 0);
-    addFireflies(this, { depth: -5, frequency: 320, scale: 0.7, lifespan: [2400, 4200], tint: [colorOf(PALETTE[12]), colorOf(PALETTE[13])] });
+    this.buildBackdrop();
+    const illustration = addDefeatIllustration(this, { groundY: LAYOUT.groundY, depth: -12 });
+
+    addFireflies(this, {
+      depth: -8,
+      frequency: 520,
+      scale: 0.7,
+      lifespan: [2600, 4600],
+      tint: [colorOf(PALETTE[8]), colorOf(PALETTE[9])],
+    });
     addVignette(this, 4);
 
     const panel = this.add.graphics().setDepth(10);
     drawPanel(panel, VIEW.w / 2, LAYOUT.panelY, LAYOUT.panelW, LAYOUT.panelH, {
       fill: colorOf(PALETTE[1]),
-      fillAlpha: 0.95,
+      fillAlpha: 0.92,
       border: colorOf(PALETTE[11]),
       accent: colorOf(PALETTE[12]),
       accentAlpha: 0.7,
     });
     panel.setAlpha(0);
-    this.tweens.add({ targets: panel, alpha: 1, duration: 220 });
+    this.tweens.add({ targets: panel, alpha: 1, duration: 220, delay: 120 });
 
     const title = addShadowText(this, VIEW.w / 2, LAYOUT.titleY, 'GAME OVER', LAYOUT.titleSize, {
       origin: [0.5, 0],
@@ -94,6 +108,7 @@ export class GameOver extends Phaser.Scene {
       alpha: 1,
       y: LAYOUT.titleY,
       duration: 420,
+      delay: 160,
       ease: 'Back.easeOut',
     });
 
@@ -123,21 +138,28 @@ export class GameOver extends Phaser.Scene {
     });
     this.nameText = nameLine.text;
 
-    const hint = addShadowText(this, VIEW.w / 2, LAYOUT.hintY, 'KETIK NAMA - ENTER: SIMPAN & ULANG - ESC: TITLE', 8, {
-      origin: [0.5, 0],
-      dx: 1,
-      dy: 1,
-      color: PALETTE[9],
-      shadow: PALETTE[0],
-      depth: 12,
-    });
+    const hint = addShadowText(
+      this,
+      VIEW.w / 2,
+      LAYOUT.hintY,
+      'KETIK NAMA - ENTER: SIMPAN & ULANG - ESC: TITLE',
+      8,
+      {
+        origin: [0.5, 0],
+        dx: 1,
+        dy: 1,
+        color: PALETTE[9],
+        shadow: PALETTE[0],
+        depth: 12,
+      },
+    );
 
     const btnA = this.buildButton(VIEW.w / 2 - LAYOUT.buttonGap, 'ULANG LEVEL', () => this.retry());
     const btnB = this.buildButton(VIEW.w / 2 + LAYOUT.buttonGap, 'TITLE', () => this.toTitle());
 
     [scoreLine.root, this.bestText, nameLine.root, hint.root, btnA, btnB].forEach((obj, i) => {
       obj.setAlpha(0);
-      this.tweens.add({ targets: obj, alpha: 1, duration: 260, delay: 180 + i * 70 });
+      this.tweens.add({ targets: obj, alpha: 1, duration: 260, delay: 340 + i * 70 });
     });
 
     this.tweens.add({
@@ -152,7 +174,6 @@ export class GameOver extends Phaser.Scene {
     this.input.keyboard?.on('keydown', this.onKeydown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.input.keyboard?.off('keydown', this.onKeydown, this);
-      this.audio.stopAll();
     });
 
     this.refreshName();
@@ -163,7 +184,57 @@ export class GameOver extends Phaser.Scene {
       name: this.name,
       saved: this.saved,
       best: this.bestBefore,
+      illustration: illustration.root.active,
+      heroFrame: illustration.hero.frame.name,
+      music: this.audio.musicDirector.playing,
+      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
     }));
+  }
+
+  /** Latar hutan malam yang diredupkan supaya ilustrasi kekalahan menonjol. */
+  private buildBackdrop(): void {
+    const hasLayers =
+      this.textures.exists('bg_far') && this.textures.exists('bg_mid') && this.textures.exists('bg_near');
+    if (hasLayers) {
+      const cold = 0x7a82a8;
+      this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_far', 'bg_far_0')
+        .setOrigin(0, 0)
+        .setDepth(-30)
+        .setAlpha(0.8)
+        .setTint(cold);
+      this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_mid', 'bg_mid_0')
+        .setOrigin(0, 0)
+        .setDepth(-29)
+        .setAlpha(0.95)
+        .setTint(cold);
+      this.add
+        .tileSprite(0, 0, VIEW.w, VIEW.h, 'bg_near', 'bg_near_0')
+        .setOrigin(0, 0)
+        .setDepth(-27)
+        .setAlpha(0.75)
+        .setTint(cold);
+    } else {
+      this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[1])).setOrigin(0, 0).setDepth(-30);
+    }
+    this.add.rectangle(0, 0, VIEW.w, VIEW.h, colorOf(PALETTE[0]), 0.26).setOrigin(0, 0).setDepth(-25);
+
+    // Kabut tipis yang bergulir di dasar layar.
+    this.add
+      .particles(0, 0, FX.dot, {
+        x: { min: 0, max: VIEW.w },
+        y: { min: 96, max: 150 },
+        lifespan: { min: 4200, max: 6200 },
+        speedX: { min: 4, max: 14 },
+        speedY: { min: -3, max: 2 },
+        scale: { start: 1.6, end: 3.2 },
+        alpha: { start: 0.1, end: 0 },
+        frequency: 420,
+        quantity: 1,
+        tint: colorOf(PALETTE[3]),
+      })
+      .setDepth(-20);
   }
 
   private onKeydown(event: KeyboardEvent): void {

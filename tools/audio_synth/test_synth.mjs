@@ -19,6 +19,7 @@ const LOOP_BARS = {
   bgm_forest: { bars: 16, barSamples: 2 * SR },
   bgm_cave: { bars: 18, barSamples: 2 * SR },
   bgm_boss: { bars: 24, barSamples: Math.round((40 / 24) * SR) },
+  bgm_gameover: { bars: 12, barSamples: 2 * SR },
 };
 
 const failures = [];

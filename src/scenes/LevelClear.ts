@@ -206,9 +206,10 @@ export class LevelClear extends Phaser.Scene {
     this.refresh();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.audio.stopAll();
       this.inputMap.reset();
     });
+    // Lagu tetap mengalun masuk ke layar hasil; tema hutan jadi latar yang lembut.
+    this.audio.bgm('bgm_forest');
 
     exposeDebug(() => ({
       sceneKey: 'LevelClear',
@@ -218,11 +219,12 @@ export class LevelClear extends Phaser.Scene {
       total: this.total,
       unlocked: this.unlocked,
       hasNext: this.hasNext,
+      music: this.audio.musicDirector.playing,
+      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
     }));
   }
 
   update(_time: number, delta: number): void {
-    this.audio.update(delta);
     if (this.bgFar) {
       this.bgFar.tilePositionX += delta * 0.007;
       this.bgMid.tilePositionX += delta * 0.014;

@@ -145,15 +145,17 @@ export class Pause extends Phaser.Scene {
     });
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.audio.stopAll();
+      this.audio.setMusicDuck(1);
       this.inputMap.reset();
     });
+
+    // Musik direndam saat jeda, lalu kembali normal begitu permainan lanjut.
+    this.audio.setMusicDuck(0.35);
 
     this.setDebug();
   }
 
   update(_time: number, delta: number): void {
-    this.audio.update(delta);
     this.inputMap.update();
     if (this.time.now - this.openedAt < INPUT_GRACE_MS) return;
 
@@ -224,6 +226,13 @@ export class Pause extends Phaser.Scene {
   }
 
   private setDebug(): void {
-    exposeDebug(() => ({ sceneKey: 'Pause', selected: this.selected, level: this.level }));
+    exposeDebug(() => ({
+      sceneKey: 'Pause',
+      selected: this.selected,
+      level: this.level,
+      music: this.audio.musicDirector.playing,
+      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
+      musicDuck: this.audio.musicDirector.duck,
+    }));
   }
 }
