@@ -8,9 +8,6 @@ import { addShadowText } from '../ui/bitmapText';
 import { addDefeatIllustration } from '../ui/defeatIllustration';
 import { addFireflies, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
 
-const MAX_NAME = 12;
-const DEFAULT_NAME = 'ANON';
-
 const LAYOUT = {
   groundY: 95,
   panelY: 181,
@@ -20,9 +17,8 @@ const LAYOUT = {
   titleSize: 24,
   scoreY: 142,
   bestY: 158,
-  nameY: 174,
-  hintY: 192,
-  buttonY: 220,
+  hintY: 178,
+  buttonY: 216,
   buttonW: 116,
   buttonH: 24,
   buttonGap: 70,
@@ -37,15 +33,13 @@ function safeStorage(): Storage | null {
   }
 }
 
-/** Layar kalah: ilustrasi kekalahan, skor akhir, rekor, input nama (maks 12), ulang / title. */
+/** Layar kalah: ilustrasi kekalahan, skor akhir, rekor lokal, ulang / title. */
 export class GameOver extends Phaser.Scene {
   private level = 1;
   private score = 0;
-  private name = DEFAULT_NAME;
   private saved = false;
   private storage: Storage | null = null;
   private audio!: AudioBus;
-  private nameText!: Phaser.GameObjects.BitmapText;
   private bestText!: Phaser.GameObjects.BitmapText;
   private bestBefore = 0;
 
@@ -56,7 +50,6 @@ export class GameOver extends Phaser.Scene {
   init(data: { level?: number; score?: number }): void {
     this.level = typeof data?.level === 'number' ? data.level : 1;
     this.score = typeof data?.score === 'number' ? data.score : 0;
-    this.name = DEFAULT_NAME;
     this.saved = false;
     this.storage = safeStorage();
     this.bestBefore = this.storage ? bestScore(this.storage, String(this.level)) : 0;
@@ -128,21 +121,11 @@ export class GameOver extends Phaser.Scene {
       8,
       { origin: [0.5, 0], dx: 1, dy: 1, color: PALETTE[9], shadow: PALETTE[0], depth: 12 },
     ).text;
-    const nameLine = addShadowText(this, VIEW.w / 2, LAYOUT.nameY, '', 8, {
-      origin: [0.5, 0],
-      dx: 1,
-      dy: 1,
-      color: PALETTE[10],
-      shadow: PALETTE[0],
-      depth: 12,
-    });
-    this.nameText = nameLine.text;
-
     const hint = addShadowText(
       this,
       VIEW.w / 2,
       LAYOUT.hintY,
-      'KETIK NAMA - ENTER: SIMPAN & ULANG - ESC: TITLE',
+      'ENTER: ULANG LEVEL - ESC: TITLE',
       8,
       {
         origin: [0.5, 0],
@@ -157,18 +140,9 @@ export class GameOver extends Phaser.Scene {
     const btnA = this.buildButton(VIEW.w / 2 - LAYOUT.buttonGap, 'ULANG LEVEL', () => this.retry());
     const btnB = this.buildButton(VIEW.w / 2 + LAYOUT.buttonGap, 'TITLE', () => this.toTitle());
 
-    [scoreLine.root, this.bestText, nameLine.root, hint.root, btnA, btnB].forEach((obj, i) => {
+    [scoreLine.root, this.bestText, hint.root, btnA, btnB].forEach((obj, i) => {
       obj.setAlpha(0);
       this.tweens.add({ targets: obj, alpha: 1, duration: 260, delay: 340 + i * 70 });
-    });
-
-    this.tweens.add({
-      targets: this.nameText,
-      alpha: 0.7,
-      duration: 520,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
     });
 
     this.input.keyboard?.on('keydown', this.onKeydown, this);
@@ -176,12 +150,10 @@ export class GameOver extends Phaser.Scene {
       this.input.keyboard?.off('keydown', this.onKeydown, this);
     });
 
-    this.refreshName();
     exposeDebug(() => ({
       sceneKey: 'GameOver',
       level: this.level,
       score: this.score,
-      name: this.name,
       saved: this.saved,
       best: this.bestBefore,
       illustration: illustration.root.active,
@@ -248,23 +220,6 @@ export class GameOver extends Phaser.Scene {
       this.toTitle();
       return;
     }
-    if (key === 'Backspace') {
-      this.name = this.name === DEFAULT_NAME ? '' : this.name.slice(0, -1);
-      this.refreshName();
-      return;
-    }
-    if (/^[a-zA-Z0-9]$/.test(key)) {
-      const base = this.name === DEFAULT_NAME ? '' : this.name;
-      if (base.length >= MAX_NAME) return;
-      this.name = base + key.toUpperCase();
-      this.audio.play('ui_move');
-      this.refreshName();
-    }
-  }
-
-  private refreshName(): void {
-    const shown = this.name.length > 0 ? this.name : DEFAULT_NAME;
-    this.nameText.setText(`NAMA: ${shown}${this.name.length > 0 && this.name.length < MAX_NAME ? '_' : ''}`);
   }
 
   private buildButton(x: number, label: string, onClick: () => void): Phaser.GameObjects.Container {
@@ -301,7 +256,7 @@ export class GameOver extends Phaser.Scene {
     if (this.saved) return;
     this.saved = true;
     if (!this.storage || this.score <= 0) return;
-    saveScore(this.storage, String(this.level), this.name || DEFAULT_NAME, this.score);
+    saveScore(this.storage, String(this.level), 'ANON', this.score);
     const best = bestScore(this.storage, String(this.level));
     this.bestText.setText(`REKOR TERBAIK ${best}`);
   }

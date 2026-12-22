@@ -484,3 +484,31 @@ test.describe('nyawa, cahaya, & animasi mati', () => {
     expect(end.deaths).toContain('boss');
   });
 });
+
+test('GameOver tanpa input nama: huruf tidak disimpan, Enter langsung mengulang level', async ({ page }) => {
+  await openGame(page, 1);
+  const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+  expect(slime).toBeTruthy();
+  for (let i = 0; i < 5; i++) {
+    const s = await state(page);
+    if (s.sceneKey === 'GameOver') break;
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    await page.waitForTimeout(2300);
+  }
+  await waitScene(page, 'GameOver', 8_000);
+
+  const before = await state(page);
+  expect(before.name).toBeUndefined();
+  for (const k of ['b', 'u', 'd', 'x', 'Escape']) {
+    if (k === 'Escape') break;
+    await tap(page, k);
+  }
+  const afterType = await state(page);
+  expect(afterType.sceneKey).toBe('GameOver');
+  expect(afterType.name).toBeUndefined();
+
+  await tap(page, 'Enter');
+  await waitScene(page, 'Game');
+  const again = await state(page);
+  expect(again.lives).toBe(3);
+});

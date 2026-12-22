@@ -67,10 +67,7 @@ for (let i = 0; i < 3; i++) {
 await waitScene('GameOver', 6000);
 const gameOverState = await getState();
 
-// Ketik nama lalu Enter → retry.
-await tap('KeyB');
-await tap('KeyU');
-await tap('KeyD');
+// Tanpa input nama: Enter langsung mengulang level.
 const typed = await getState();
 await tap('Enter');
 await waitScene('Game');
@@ -89,7 +86,7 @@ const checks = {
   pauseResumes: resumed?.sceneKey === 'Game' && resumed?.lives === 3,
   pauseRestart: restarted?.sceneKey === 'Game' && restarted?.lives === 3 && Math.abs(restarted.player.x - 56) < 4,
   gameOverReached: gameOverState?.sceneKey === 'GameOver' && gameOverState?.score >= 0,
-  nameTyped: typed?.name === 'BUD',
+  noNameInput: typed?.name === undefined,
   retryFresh: afterRetry?.sceneKey === 'Game' && afterRetry?.lives === 3,
   levelClear: clearState?.sceneKey === 'LevelClear' && clearState?.bonus === 1500,
   progressUnlocked: typeof progress === 'string' && JSON.parse(progress).unlocked === 2,
