@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
-import { VIEW } from '../config';
+import { TILE, VIEW } from '../config';
 import { exposeDebug } from '../debug';
 import { LEVELS } from '../levels';
 import { parseLevel, type LevelData, type ParsedLevel } from '../levels/schema';
 import { colorOf, PALETTE } from '../palette';
 import { BGM_FILES, createAudioBus, type AudioBus, type BgmName } from '../systems/AudioBus';
 import { InputMap, keyboardSource } from '../systems/InputMap';
+import { applyRevealTile, Glow } from '../systems/Glow';
 import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
 import { addBitmapText } from '../ui/bitmapText';
@@ -19,6 +20,7 @@ export class Game extends Phaser.Scene {
   private parsed: ParsedLevel | null = null;
   private player: Player | null = null;
   private tilemap: TilemapBuild | null = null;
+  private glow: Glow | null = null;
   private inputMap!: InputMap;
   private audio!: AudioBus;
   private bgFar!: Phaser.GameObjects.TileSprite;
@@ -35,6 +37,7 @@ export class Game extends Phaser.Scene {
     this.parsed = null;
     this.player = null;
     this.tilemap = null;
+    this.glow = null;
   }
 
   create(): void {
@@ -45,6 +48,8 @@ export class Game extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.audio.stopAll();
       this.inputMap.reset();
+      this.glow?.destroy();
+      this.glow = null;
       this.player = null;
       this.parsed = null;
       this.tilemap = null;
@@ -70,6 +75,10 @@ export class Game extends Phaser.Scene {
     if (!this.parsed || !this.player) return;
 
     this.player.update(delta, this.inputMap, true);
+    if (this.glow) {
+      this.glow.update(delta, this.inputMap.glowHeld, this.player.sprite.x, this.player.sprite.y);
+      this.player.setGlowing(this.glow.active);
+    }
 
     const cam = this.cameras.main;
     this.bgFar.tilePositionX = cam.scrollX * PARALLAX.far;
@@ -109,8 +118,30 @@ export class Game extends Phaser.Scene {
     const start = this.tilemap.spawned.playerStart;
     this.player = new Player(this, start.x, start.y);
 
+    this.glow = new Glow(this, this.cameras.main, data.darkZones);
+
+    const revealImages: Phaser.GameObjects.Image[] = [];
+    for (const [key, img] of this.tilemap.reveal) {
+      const [tx, ty] = key.split(',').map(Number);
+      this.physics.add.existing(img, true);
+      const body = img.body as Phaser.Physics.Arcade.StaticBody;
+      body.enable = false;
+      this.glow.registerReveal({
+        x: tx * TILE,
+        y: ty * TILE,
+        w: TILE,
+        h: TILE,
+        apply: (lit) => applyRevealTile(img, lit),
+      });
+      revealImages.push(img);
+    }
+    this.glow.setHiddenEntities(this.tilemap.spawned.hiddenSpores);
+
     this.physics.add.collider(this.player.sprite, this.tilemap.solids);
     this.physics.add.collider(this.player.sprite, this.tilemap.oneway);
+    if (revealImages.length > 0) {
+      this.physics.add.collider(this.player.sprite, revealImages);
+    }
 
     const cam = this.cameras.main;
     cam.setZoom(1);
@@ -146,6 +177,11 @@ export class Game extends Phaser.Scene {
             }
           : null,
         onGround: this.player ? this.player.onGround : false,
+        energy: this.glow ? Math.round(this.glow.state.energy * 100) / 100 : null,
+        glowOn: this.glow ? this.glow.active : false,
+        glowLocked: this.glow ? this.glow.state.locked : false,
+        glowRadius: this.glow ? Math.round(this.glow.radius) : 0,
+        revealsActive: this.glow ? this.glow.revealsActive : 0,
         camera: {
           scrollX: this.cameras.main.scrollX,
           scrollY: this.cameras.main.scrollY,
