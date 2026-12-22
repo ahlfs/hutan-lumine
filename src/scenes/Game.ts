@@ -14,6 +14,8 @@ import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
 import { clearBonus, createRun, hit, type RunState } from '../systems/run';
 import { addBitmapText } from '../ui/bitmapText';
+import { createTouchControls, type TouchControlsHandle } from '../ui/TouchControls';
+import { isTouchDevice } from '../ui/touchDetect';
 import type { HudData } from './HUD';
 
 const PARALLAX = { far: 0.2, mid: 0.5, near: 0.8 } as const;
@@ -52,6 +54,7 @@ export class Game extends Phaser.Scene {
   private boss: Boss | null = null;
   private hasBoss = false;
   private shots: Phaser.Physics.Arcade.Sprite[] = [];
+  private touch: TouchControlsHandle | null = null;
 
   constructor() {
     super('Game');
@@ -88,6 +91,11 @@ export class Game extends Phaser.Scene {
     this.audio = createAudioBus(this);
     const kb = this.input.keyboard;
     this.inputMap = new InputMap(kb ? keyboardSource(kb) : null);
+    if (isTouchDevice()) {
+      this.touch = createTouchControls({
+        onButton: (name, down) => this.inputMap.setTouch(name, down),
+      });
+    }
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.teardown());
 
@@ -470,6 +478,8 @@ export class Game extends Phaser.Scene {
 
   private teardown(): void {
     this.scene.stop('HUD');
+    this.touch?.destroy();
+    this.touch = null;
     this.audio?.stopAll();
     this.inputMap?.reset();
     for (const shot of this.shots) shot.destroy();
