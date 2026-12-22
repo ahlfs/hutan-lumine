@@ -14,6 +14,7 @@ import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
 import { clearBonus, createRun, hit, type RunState } from '../systems/run';
 import { addBitmapText } from '../ui/bitmapText';
+import type { HudData } from './HUD';
 
 const PARALLAX = { far: 0.2, mid: 0.5, near: 0.8 } as const;
 const CAMERA = { followLerp: 0.15, deadzoneW: 48, deadzoneH: 32 } as const;
@@ -100,6 +101,9 @@ export class Game extends Phaser.Scene {
     this.levelIndex = LEVELS.indexOf(data);
     this.buildParallax();
     this.buildWorld(data);
+    this.scene.launch('HUD');
+    this.events.on(Phaser.Scenes.Events.RESUME, () => this.publishDebug());
+    this.publishHud();
     this.publishDebug();
   }
 
@@ -108,7 +112,13 @@ export class Game extends Phaser.Scene {
     this.audio.update(delta);
 
     if (!this.parsed || !this.player) return;
+    this.publishHud();
     const now = this.time.now;
+
+    if (this.inputMap.pausePressed) {
+      this.openPause();
+      return;
+    }
 
     if (this.dead) {
       this.player.update(delta, this.inputMap, false);
@@ -440,7 +450,26 @@ export class Game extends Phaser.Scene {
     this.player.sprite.setAlpha(1);
   }
 
+  private openPause(): void {
+    this.scene.launch('Pause', { level: this.level });
+    this.scene.pause();
+  }
+
+  private publishHud(): void {
+    const data: HudData = {
+      level: this.level,
+      levelName: this.parsed?.data.name ?? `LEVEL ${this.level}`,
+      lives: this.run.lives,
+      maxLives: TUNING.maxLives,
+      score: this.run.score,
+      energy: this.glow ? this.glow.state.energy : 0,
+      glowOn: this.glow ? this.glow.active : false,
+    };
+    this.registry.set('hud', data);
+  }
+
   private teardown(): void {
+    this.scene.stop('HUD');
     this.audio?.stopAll();
     this.inputMap?.reset();
     for (const shot of this.shots) shot.destroy();
