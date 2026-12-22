@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { HERO, TUNING } from '../config';
 import type { InputMap } from './InputMap';
+import { lanternPoint } from './lantern';
 import { createMotion, stepMotion, type MotionState, type MotionWalls } from './playerPhysics';
 
 const MOVE_EPS = 5;
@@ -81,6 +82,14 @@ export class Player {
 
   setGlowing(on: boolean): void {
     this.glowing = on;
+  }
+
+  /**
+   * Posisi world pusat lentera (sumber cahaya glow), mengikuti arah hadap sprite.
+   * Dipakai Glow untuk menaruh lubang cahaya di ujung tongkat, bukan di badan pemain.
+   */
+  lanternPos(): { x: number; y: number } {
+    return lanternPoint(this.sprite.x, this.sprite.y, this.sprite.flipX);
   }
 
   /** Tembok solid di kiri/kanan badan untuk frame ini (hanya sisi yang sedang dituju). */

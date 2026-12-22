@@ -334,6 +334,17 @@
         }
       }
     },
+    "cave_wall": {
+      "file": "cave_wall.png",
+      "frames": {
+        "cave_wall_0": {
+          "x": 0,
+          "y": 0,
+          "w": 32,
+          "h": 32
+        }
+      }
+    },
     "bg_far": {
       "file": "bg_far.png",
       "frames": {

@@ -11,7 +11,7 @@ import { shadeTimer, shouldStomp } from '../systems/encounterLogic';
 import { applyRevealTile, Glow } from '../systems/Glow';
 import { centerCamera, DEFAULT_DEADZONE, followCamera } from '../systems/cameraFollow';
 import { InputMap, keyboardSource } from '../systems/InputMap';
-import { buildTilemap, type TilemapBuild } from '../systems/LevelLoader';
+import { buildTilemap, type CheckpointMarker, type TilemapBuild } from '../systems/LevelLoader';
 import { Player } from '../systems/Player';
 import { clearBonus, createRun, hit, type RunState } from '../systems/run';
 import { addBitmapText } from '../ui/bitmapText';
@@ -146,7 +146,9 @@ export class Game extends Phaser.Scene {
     this.player.update(delta, this.inputMap, true);
     this.updateCamera();
     if (this.glow) {
-      this.glow.update(delta, this.inputMap.glowHeld, this.player.sprite.x, this.player.sprite.y);
+      // Sumber cahaya ada di lentera ujung tongkat, mengikuti arah hadap pemain.
+      const lantern = this.player.lanternPos();
+      this.glow.update(delta, this.inputMap.glowHeld, lantern.x, lantern.y);
       this.player.setGlowing(this.glow.active);
     }
 
@@ -192,6 +194,20 @@ export class Game extends Phaser.Scene {
       .setAlpha(0.7);
   }
 
+  /**
+   * Dinding batu gelap di belakang interior gua: parallax hutan tidak boleh terlihat
+   * dari dalam gua saat lentera menyala. Depth -7 = di atas parallax (-10..-8),
+   * di bawah tile (0..1).
+   */
+  private buildCaveBackwalls(data: LevelData): void {
+    for (const z of data.darkZones) {
+      this.add
+        .tileSprite(z.x * TILE, z.y * TILE, z.w * TILE, z.h * TILE, 'cave_wall', 'cave_wall_0')
+        .setOrigin(0, 0)
+        .setDepth(-7);
+    }
+  }
+
   private buildWorld(data: LevelData): void {
     this.parsed = parseLevel(data);
     const worldW = data.width * data.tile;
@@ -206,6 +222,7 @@ export class Game extends Phaser.Scene {
     this.player = new Player(this, start.x, start.y);
 
     this.glow = new Glow(this, this.cameras.main, data.darkZones);
+    this.buildCaveBackwalls(data);
 
     const revealImages: Phaser.GameObjects.Image[] = [];
     for (const [key, img] of this.tilemap.reveal) {
@@ -276,6 +293,21 @@ export class Game extends Phaser.Scene {
     cp.play('checkpoint', true);
     this.checkpointPoint = { x: cp.x, y: cp.y };
     this.audio.play('checkpoint');
+    const marker = cp.getData('marker') as CheckpointMarker | undefined;
+    if (marker) this.fadeCheckpointMarker(marker);
+  }
+
+  /** Label checkpoint yang sudah aktif: berubah AQUA lalu memudar dan hilang. */
+  private fadeCheckpointMarker(marker: CheckpointMarker): void {
+    marker.bob.stop();
+    marker.text.setTint(colorOf(PALETTE[9]));
+    this.tweens.add({
+      targets: marker.root,
+      alpha: 0,
+      duration: 900,
+      delay: 250,
+      onComplete: () => marker.root.destroy(),
+    });
   }
 
   private tryEnterPortal(): void {
@@ -553,6 +585,7 @@ export class Game extends Phaser.Scene {
               y: this.player.sprite.y,
               vx: this.player.motion.vx,
               vy: this.player.motion.vy,
+              lantern: this.player.lanternPos(),
             }
           : null,
         onGround: this.player ? this.player.onGround : false,
@@ -580,6 +613,14 @@ export class Game extends Phaser.Scene {
         scene: this,
         player: this.player,
         teleport: (x: number, y: number) => this.player?.respawn(x, y),
+        checkpointLabels: () =>
+          (this.tilemap?.spawned.checkpointMarkers ?? []).map((m) => ({
+            text: m.text.text,
+            x: Math.round(m.root.x),
+            y: Math.round(m.root.y),
+            alpha: Math.round(m.root.alpha * 100) / 100,
+            visible: m.root.active && m.root.visible,
+          })),
         enemyPos: () =>
           [
             ...this.slimes.filter((s) => s.alive).map((s) => ({ kind: 'slime', x: s.sprite.x, y: s.sprite.y })),
@@ -616,16 +657,14 @@ export class Game extends Phaser.Scene {
         terrain: () => {
           if (!this.parsed) return null;
           const { tiles, data } = this.parsed;
+          // Permukaan tanah tiap kolom: puncak massa solid terbawah. Di kolom gua
+          // baris solid pertama dari atas adalah atap batu, jadi pindai dari bawah.
           const top: (number | null)[] = [];
           for (let x = 0; x < data.width; x++) {
-            let t: number | null = null;
-            for (let y = 0; y < data.height; y++) {
-              if (tiles[y][x] === 'solid') {
-                t = y;
-                break;
-              }
-            }
-            top.push(t);
+            let y = data.height - 1;
+            while (y >= 0 && tiles[y][x] === 'solid') y--;
+            if (y === data.height - 1) top.push(null);
+            else top.push(y < 0 ? 0 : y + 1);
           }
           return { width: data.width, height: data.height, top };
         },

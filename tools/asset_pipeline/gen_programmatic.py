@@ -87,8 +87,12 @@ def _tile_we(c: Canvas, cx: float, cy: float, rx: float, ry: float, color: int) 
 
 
 # =========================================================================== HERO
-# 32x32 frames, 8 columns. Geometry is centred on x=16 so mirror pairs are exact:
-# body 18x16, big 4x5 eyes, cyan chest core, two-leaf sprout, stubby feet.
+# "Penjelajah Lentera": hooded kid in a leaf cloak carrying a lantern staff.
+# 32x32 frames, 8 columns. Faces right; the staff pole sits at x=21..22 and the
+# lantern (5x6 box) hangs above it, centred on frame pixel (22.5, 6.0).
+# src/config.ts LANTERN offsets must match that centre (sprite centre = 16,16).
+
+LANTERN_FRAME_CENTRE = (22.5, 6.0)
 
 
 def _draw_foot(c: Canvas, x0: int, y0: int, w: int = 5, h: int = 3) -> None:
@@ -101,156 +105,106 @@ def _draw_foot(c: Canvas, x0: int, y0: int, w: int = 5, h: int = 3) -> None:
     c.px(x0 + 1, y0 + 1, LEAF)
 
 
-def _draw_eye(c: Canvas, ex: float, ey: float, mode: str = "open", side: int = -1) -> None:
-    rx, ry = 2.0, 2.45
-    ys = np.arange(c.h, dtype=np.float32)[:, None] + 0.5
-    xs = np.arange(c.w, dtype=np.float32)[None, :] + 0.5
-    m = ((xs - ex) / rx) ** 2 + ((ys - ey) / ry) ** 2 < 1.0
-    pys, pxs = np.where(m)
-    if len(pxs) == 0:
-        return
-    x0, x1, y0, y1 = int(pxs.min()), int(pxs.max()), int(pys.min()), int(pys.max())
-    if mode == "shut":
-        # squeezed shut: bold X drawn directly on the face (no dark socket)
-        c.px(x0, y0, MIST)
-        c.px(x1, y0, MIST)
-        for r in (1, 2, 3):
-            c.px(x0 + 1, y0 + r, MIST)
-            c.px(x1 - 1, y0 + r, MIST)
-        c.px(x0, y0 + 4, MIST)
-        c.px(x1, y0 + 4, MIST)
-        return
-    c.paint(m, INK)
-    # L-shaped highlight in the top-left of the socket
-    c.px(x0, y0 + 1, MIST)
-    c.px(x0 + 1, y0 + 1, MIST)
-    c.px(x0, y0 + 2, MIST)
-
-
-def _draw_core(c: Canvas, cx: float, cy: float, rx: float, ry: float, body: np.ndarray) -> None:
-    """Glowing chest core: CYAN rim -> AQUA -> MIST centre, clipped to the body."""
-    c.paint(c.ellipse_mask(cx, cy, rx, ry) & body, CYAN)
-    c.paint(c.ellipse_mask(cx, cy, rx * 0.68, ry * 0.68) & body, AQUA)
-    c.paint(c.ellipse_mask(cx, cy, rx * 0.36, ry * 0.36) & body, MIST)
+def _draw_lantern(c: Canvas, x0: int, y0: int, bright: bool) -> None:
+    """5x6 lantern box: gold cap/base, cyan glass, MIST core when lit bright."""
+    c.px(x0 + 2, y0 - 1, GOLD)              # hanging loop
+    c.hline(x0 + 1, x0 + 3, y0, GOLD)
+    c.vline(x0, y0 + 1, y0 + 4, GOLD)
+    c.vline(x0 + 4, y0 + 1, y0 + 4, GOLD)
+    c.hline(x0 + 1, x0 + 3, y0 + 5, GOLD)
+    if bright:
+        c.rect(x0 + 1, y0 + 1, 3, 4, AQUA)
+        c.vline(x0 + 2, y0 + 1, y0 + 4, MIST)
+        c.px(x0 + 1, y0 + 4, CYAN)
+        c.px(x0 + 3, y0 + 4, CYAN)
+    else:
+        c.rect(x0 + 1, y0 + 1, 3, 4, CYAN)
+        c.vline(x0 + 2, y0 + 1, y0 + 4, AQUA)
+        c.rect(x0 + 2, y0 + 2, 1, 2, MIST)
 
 
 def draw_hero(pose: dict) -> Canvas:
     c = Canvas(32, 32)
-    dx = pose.get("dx", 0)
-    dy = pose.get("dy", 0)
-    cx = 16.0 + dx
-    cy = 19.0 + dy
-    rx = 9.0 + pose.get("rx", 0.0)
-    ry = 7.8 + pose.get("ry", 0.0)
-    sway = pose.get("leaf_sway", 0.0)
-    lift = pose.get("leaf_lift", 0.0)
-    arm_l = pose.get("arm_l", 0.0)
-    arm_r = pose.get("arm_r", 0.0)
-    feet = pose.get("feet", "stand")
-    feet_lift_l = pose.get("feet_lift_l", 0)
-    feet_lift_r = pose.get("feet_lift_r", 0)
-    eyes_mode = pose.get("eyes", "open")
-    mouth = pose.get("mouth", "smile")
-    hurt = pose.get("hurt", False)
-    glow = pose.get("glow", (3.0, 2.6))
-    sparkles = pose.get("sparkles", 0)
+    dy = int(pose.get("dy", 0))
+    sway = pose.get("sway", 0.0)          # cloak hem sway (px), negative = trailing
+    lean = int(pose.get("lean", 0))       # hood/face forward lean (px)
+    foot_l = pose.get("foot_l", (0, 0))   # (dx, lift) for the back boot
+    foot_r = pose.get("foot_r", (0, 0))   # (dx, lift) for the front boot
+    arm = pose.get("arm", 0.0)            # staff hand swing (px, vertical)
+    staff_raise = int(pose.get("staff_raise", 0))
+    bright = bool(pose.get("bright", False))
+    eyes = pose.get("eyes", "open")
+    hurt = bool(pose.get("hurt", False))
+    sparkles = int(pose.get("sparkles", 0))
 
-    # ---- sprout (behind body): short stem + two pointed leaves
-    stem_x = int(cx - 1)
-    c.rect(stem_x, int(round(cy - ry)) - 4, 2, 5, PINE)
+    # ---- staff pole (behind the hand)
+    staff_x = 21
+    staff_top = 9 - staff_raise + dy
+    staff_bot = 28 + dy
+    c.vline(staff_x, staff_top, staff_bot, LEAF)
+    c.vline(staff_x + 1, staff_top, staff_bot, PINE)
 
-    def _shift(pts, side):
-        out = []
-        for lx, ly in pts:
-            t = max(0.0, (16.5 - lx) / 5.5) if side < 0 else max(0.0, (lx - 16.5) / 5.5)
-            out.append((lx + dx + sway * t, ly + dy - lift * t))
-        return out
+    # ---- lantern box, 5x6, hanging above the pole
+    _draw_lantern(c, 20, staff_top - 6, bright)
 
-    leaf_left = [(16.0, 9.4), (15.2, 7.3), (13.4, 6.1), (11.2, 6.1), (10.7, 7.1), (12.3, 8.6), (14.9, 9.6)]
-    leaf_right = [(16.0, 9.4), (16.8, 6.6), (18.8, 4.4), (21.4, 3.8), (22.2, 5.0), (20.6, 7.4), (17.6, 9.6)]
-    for pts, side in ((leaf_left, -1), (leaf_right, 1)):
-        m = c.poly_mask(_shift(pts, side))
-        c.paint(m, LEAF)
-        c.rim(m, lit=LIME, shade=LEAF, lit_dir=(-1, -1), offset=1.1)
-
-    # ---- arms (behind body)
-    for side, arm_dy in ((-1, arm_l), (1, arm_r)):
-        ax = cx + side * (rx + 0.4)
-        ay = cy + 0.4 + arm_dy
-        am = c.ellipse_mask(ax, ay, 2.0, 2.9)
-        c.paint(am, LEAF)
-        c.rim(am, lit=LEAF, shade=PINE, lit_dir=(-1, -1), offset=1.2)
-
-    # ---- body
-    body = c.ellipse_mask(cx, cy, rx, ry)
+    # ---- cloak body: trapezoid with a serrated leaf hem that sways/trails
+    hem_y = 24.8 + dy
+    body = c.poly_mask([
+        (10.2, 13.4 + dy), (18.4, 13.4 + dy),
+        (20.4 + sway, hem_y),
+        (18.4 + sway, hem_y + 1.6), (16.4 + sway, hem_y + 0.1),
+        (13.6 + sway, hem_y + 1.8), (11.4 + sway, hem_y + 0.1),
+        (8.6 + sway, hem_y + 1.8), (7.6 + sway, hem_y + 0.2),
+    ])
     c.paint(body, LEAF)
-    c.rim(body, lit=LIME, shade=PINE, lit_dir=(-1, -1), offset=1.6)
+    c.rim(body, lit=LIME, shade=PINE, lit_dir=(-1, -1), offset=1.5)
+    # leaf vein + short cloth fold
+    c.vline(14, 16 + dy, 23 + dy, PINE)
+    c.vline(17, 20 + dy, 23 + dy, PINE)
 
-    # ---- face
-    ey = cy - 3.3
-    if eyes_mode == "shut":
-        _draw_eye(c, cx - 5.0, ey, "shut", -1)
-        _draw_eye(c, cx + 5.0, ey, "shut", 1)
+    # ---- hood with a pointed leaf peak at the back
+    hx = 14.3 + lean
+    peak = c.poly_mask([
+        (11.4 + lean, 8.0 + dy), (8.8 + lean, 4.0 + dy), (13.6 + lean, 5.6 + dy),
+    ])
+    c.paint(peak, LEAF)
+    c.rim(peak, lit=LIME, shade=PINE, lit_dir=(-1, -1), offset=1.0)
+    hood = c.ellipse_mask(hx, 11.2 + dy, 4.7, 5.3)
+    c.paint(hood, LEAF)
+    c.rim(hood, lit=LIME, shade=PINE, lit_dir=(-1, -1), offset=1.3)
+
+    # ---- face opening (dark void) + level glowing eyes
+    face = c.ellipse_mask(hx + 0.9, 12.0 + dy, 2.8, 3.0) & hood
+    c.paint(face, INK)
+    if eyes == "shut":
+        c.px(13 + lean, 12 + dy, MIST)
+        c.px(14 + lean, 12 + dy, MIST)
+        c.px(16 + lean, 12 + dy, MIST)
+        c.px(17 + lean, 12 + dy, MIST)
     else:
-        _draw_eye(c, cx - 5.0, ey, "open", -1)
-        _draw_eye(c, cx + 5.0, ey, "open", 1)
+        c.vline(13 + lean, 11 + dy, 12 + dy, CREAM)
+        c.vline(16 + lean, 11 + dy, 12 + dy, CREAM)
 
-    ym = int(round(cy - 1.2))
-    if mouth == "open":
-        c.rect(int(cx) - 1, ym + 1, 2, 2, INK)
-    elif mouth == "o":
-        c.rect(int(cx) - 1, ym + 1, 2, 2, INK)
-        c.px(int(cx) - 1, ym + 1, MIST)
-    else:  # smile
-        c.px(int(cx) - 2, ym, INK)
-        c.px(int(cx) + 1, ym, INK)
-        c.px(int(cx) - 1, ym + 1, INK)
-        c.px(int(cx), ym + 1, INK)
+    # ---- boots (in front of the cloak hem)
+    _draw_foot(c, 10 + foot_l[0], 27 + dy - foot_l[1], 4, 3)
+    _draw_foot(c, 16 + foot_r[0], 27 + dy - foot_r[1], 4, 3)
 
-    # cheeks
-    if not hurt:
-        c.px(int(cx) - 7, ym, PINK)
-        c.px(int(cx) + 6, ym, PINK)
-
-    # ---- feet (in front of body)
-    if feet == "stand":
-        _draw_foot(c, int(cx) - 7, 26 + dy)
-        _draw_foot(c, int(cx) + 3, 26 + dy)
-    elif feet == "walk":
-        # a lifted foot also swings 1px outward so it never collides with the core
-        lx = int(cx) - 7 - (1 if feet_lift_l else 0)
-        rx0 = int(cx) + 3 + (1 if feet_lift_r else 0)
-        _draw_foot(c, lx, 26 + dy - feet_lift_l)
-        _draw_foot(c, rx0, 26 + dy - feet_lift_r)
-    elif feet == "tuck":
-        _draw_foot(c, int(cx) - 6, 26 + dy, 4, 3)
-        _draw_foot(c, int(cx) + 2, 26 + dy, 4, 3)
-    elif feet == "spread":
-        _draw_foot(c, int(cx) - 9, 26 + dy)
-        _draw_foot(c, int(cx) + 4, 26 + dy)
-    elif feet == "dangle":
-        _draw_foot(c, int(cx) - 8, 26 + dy)
-        _draw_foot(c, int(cx) + 3, 26 + dy)
-    elif feet == "flail":
-        _draw_foot(c, int(cx) - 8, 25 + dy)
-        _draw_foot(c, int(cx) + 3, 25 + dy)
-    else:
-        raise ValueError(f"unknown feet mode {feet}")
-
-    # ---- chest core
-    grx, gry = glow
-    _draw_core(c, cx, cy + 4.9, grx, gry, body)
+    # ---- arm + hand gripping the pole (in front of the staff)
+    hand_y = 19 + dy + int(round(arm))
+    _line(c, 17.4, 16.6 + dy, 20.4, hand_y, LEAF)
+    _line(c, 17.8, 17.8 + dy, 20.4, hand_y + 1, PINE)
+    c.rect(20, hand_y, 3, 2, CREAM)
 
     if hurt:
-        c = c.recolor({LEAF: MAGENTA, LIME: PINK, PINE: PLUM})
+        c = c.recolor({LEAF: MAGENTA, LIME: PINK, PINE: PLUM, FOREST: PLUM})
 
     c.outline(INK)
 
-    # ---- glow sparkles: crisp 1px motes outside the silhouette (after outline)
+    # ---- sparkles outside the silhouette (after outline so they stay 1px crisp)
     if sparkles:
-        spots = [(3, 9), (29, 13), (2, 22), (29, 25), (6, 3), (25, 3), (14, 1), (19, 2)][:sparkles]
+        spots = [(18, 2), (27, 3), (27, 8), (18, 8), (25, 0), (29, 5), (17, 5), (26, 10)][:sparkles]
         for i, (sx, sy) in enumerate(spots):
-            c.px(sx + dx, sy + dy, AQUA if i % 2 == 0 else CYAN)
+            c.px(sx, sy + dy, AQUA if i % 2 == 0 else MIST)
     return c
 
 
@@ -261,35 +215,34 @@ def gen_hero() -> tuple[Canvas, dict]:
         "jump_0", "jump_1", "fall_0", "hurt_0", "glow_0", "glow_1",
     ]
     poses: dict[str, dict] = {}
-    # idle: ping-pong 1px bob + leaf sway + core pulse
-    for i, (bob, sw, gr) in enumerate([(0, 0.0, 3.0), (-1, 1.0, 3.1), (-1, 1.0, 3.1), (0, -0.5, 3.0)]):
-        poses[f"idle_{i}"] = dict(dy=bob, leaf_sway=sw, glow=(gr, gr * 0.87))
-    # run: 6 frames, alternating leg lifts, opposite arm swings, leaf trail
-    lift_l = [2, 1, 0, 0, 0, 0]
-    lift_r = [0, 0, 0, 2, 1, 0]
-    bob = [0, -1, 0, 0, -1, 0]
-    arm_l = [-1, -1, 0, 1, 1, 0]
-    arm_r = [1, 1, 0, -1, -1, 0]
-    sw = [1.0, 0.0, -1.0, 1.0, 0.0, -1.0]
-    for i in range(6):
+    # idle: gentle 1px bob, cloak sway, lantern glass breathing via bright flag
+    for i, (bob, sw, br) in enumerate([(0, 0.0, False), (-1, 0.4, False), (-1, 0.4, True), (0, -0.3, False)]):
+        poses[f"idle_{i}"] = dict(dy=bob, sway=sw, bright=br)
+    # run: 6 frames, two half-cycles. Back boot pushes off behind, front boot
+    # reaches ahead with a lifted knee; the cloak trails and the hood leans in.
+    run_cycle = [
+        # dy, sway, foot_l(dx, lift), foot_r(dx, lift), arm
+        (0, -2.0, (-2, 0), (1, 3), 0),
+        (-1, -2.6, (-1, 0), (1, 1), -1),
+        (0, -1.2, (0, 1), (0, 0), 0),
+        (0, -2.0, (-1, 3), (1, 0), 0),
+        (-1, -2.6, (-2, 1), (1, 0), -1),
+        (0, -1.2, (-1, 0), (0, 1), 0),
+    ]
+    for i, (bob, sw, fl, fr, arm) in enumerate(run_cycle):
         poses[f"run_{i}"] = dict(
-            dy=bob[i], feet="walk", feet_lift_l=lift_l[i], feet_lift_r=lift_r[i],
-            arm_l=float(arm_l[i]), arm_r=float(arm_r[i]), leaf_sway=sw[i],
-            glow=(3.1 if i % 2 else 3.0, 2.6),
+            dy=bob, sway=sw, foot_l=fl, foot_r=fr, arm=arm, lean=1, bright=(i in (1, 4)),
         )
-    # jump: stretch up + tucked feet, then spread feet
-    poses["jump_0"] = dict(dy=-1, rx=-0.6, ry=0.7, feet="tuck", arm_l=-3.0, arm_r=-3.0, leaf_lift=1.0, mouth="open", glow=(3.2, 2.8))
-    poses["jump_1"] = dict(dy=-1, rx=-0.3, ry=0.5, feet="spread", arm_l=-2.0, arm_r=-2.0, leaf_sway=1.0, leaf_lift=2.0, glow=(3.2, 2.8))
-    # fall: arms up, feet dangling, leaf streaming
-    poses["fall_0"] = dict(dy=0, feet="dangle", arm_l=-3.0, arm_r=-3.0, leaf_lift=2.0, leaf_sway=-1.0, glow=(3.0, 2.6))
-    # hurt: squash, tinted magenta, squeezed-shut eyes
-    poses["hurt_0"] = dict(
-        dy=1, rx=0.5, ry=-0.7, feet="flail", arm_l=-2.0, arm_r=-2.0, eyes="shut", mouth="o",
-        leaf_sway=2.0, hurt=True, glow=(1.9, 1.7),
-    )
-    # glow: core grows
-    poses["glow_0"] = dict(dy=0, glow=(4.2, 3.7), leaf_sway=0.5, sparkles=2)
-    poses["glow_1"] = dict(dy=-1, glow=(5.0, 4.4), leaf_sway=1.0, sparkles=6)
+    # jump: knees tucked, cloak swept back, lantern raised
+    poses["jump_0"] = dict(dy=-1, foot_l=(0, 3), foot_r=(1, 2), sway=-1.6, arm=-1, lean=1, staff_raise=1, bright=True)
+    poses["jump_1"] = dict(dy=-1, foot_l=(1, 4), foot_r=(-1, 2), sway=-2.2, arm=-2, lean=1, staff_raise=1, bright=True)
+    # fall: legs reaching down, cloak streaming up/back
+    poses["fall_0"] = dict(dy=0, foot_l=(-1, 1), foot_r=(1, 2), sway=-2.4, arm=-2, staff_raise=1)
+    # hurt: eyes shut, body tinted magenta
+    poses["hurt_0"] = dict(dy=1, sway=0.6, eyes="shut", hurt=True, arm=1)
+    # glow: lantern flares, staff raised, sparkles around the glass
+    poses["glow_0"] = dict(dy=0, sway=0.3, staff_raise=1, arm=-1, bright=True, sparkles=4)
+    poses["glow_1"] = dict(dy=-1, sway=0.6, staff_raise=1, arm=-1, bright=True, sparkles=8)
 
     cols = 8
     sheet = Canvas(cols * 32, 2 * 32)
@@ -952,6 +905,40 @@ def gen_tiles() -> tuple[Canvas, dict]:
     return sheet, grid_frames(sheet.w, sheet.h, 16, 16, names)
 
 
+
+# =========================================================================== CAVE BACKWALL
+# 32x32 dark rock backdrop drawn behind cave interiors (TileSprite, wraps both axes).
+
+
+def _wrap_blob(c: Canvas, cx: float, cy: float, rx: float, ry: float, color: int, size: int = 32) -> None:
+    for ox in (-size, 0, size):
+        for oy in (-size, 0, size):
+            c.paint(c.ellipse_mask(cx + ox, cy + oy, rx, ry), color)
+
+
+def gen_cave_wall() -> Canvas:
+    """Dark strata wall for cave interiors; periodic in x and y so a TileSprite tiles clean."""
+    c = Canvas(32, 32)
+    c.rect(0, 0, 32, 32, NIGHT)
+    r = rng(4242)
+    xs = np.arange(32, dtype=np.float32)[None, :]
+    ys = np.arange(32, dtype=np.float32)[:, None]
+    th = 2 * np.pi / 32.0
+    band = np.sin(th * (ys * 2.0 + 9.0 * np.sin(th * xs)))
+    c.p[band > 0.35] = DUSK
+    for _ in range(9):
+        _wrap_blob(c, float(r.uniform(0, 32)), float(r.uniform(0, 32)),
+                   float(r.uniform(2.0, 4.2)), float(r.uniform(1.6, 3.2)), DUSK)
+    for _ in range(5):
+        _wrap_blob(c, float(r.uniform(0, 32)), float(r.uniform(0, 32)),
+                   float(r.uniform(1.2, 2.4)), float(r.uniform(1.0, 2.0)), VIOLET)
+    for (mx, my) in [(5.5, 7.0), (21.0, 12.5), (12.0, 25.0), (28.5, 27.5)]:
+        _wrap_blob(c, mx, my, 2.6, 1.2, PINE)
+    for (gx, gy) in [(9, 17), (24, 4), (18, 29)]:
+        c.px(gx, gy, CYAN)
+        c.px(gx, gy + 1, PINE)
+    return c
+
 # =========================================================================== BACKGROUNDS
 # 960x270 parallax layers. Far = night sky + purple ridges, mid = dark forest
 # silhouettes, near = foreground bushes. Mid/near are transparent above the foliage.
@@ -1343,6 +1330,7 @@ SPRITE_SPECS = {
     "portal": (32, 48, 4),
     "checkpoint": (16, 32, 2),
     "tiles": (16, 16, 10),
+    "cave_wall": (32, 32, 1),
     "bg_far": (W_BG, H_BG, 1),
     "bg_mid": (W_BG, H_BG, 1),
     "bg_near": (W_BG, H_BG, 1),
@@ -1359,13 +1347,14 @@ REQUIRED_FRAMES = {
     "checkpoint": ["off", "on"],
     "tiles": ["ground_top", "ground_mid", "brick", "oneway", "reveal_solid", "reveal_silhouette",
               "thorn", "deco_1", "deco_2", "deco_3"],
+    "cave_wall": ["cave_wall_0"],
     "bg_far": ["bg_far_0"],
     "bg_mid": ["bg_mid_0"],
     "bg_near": ["bg_near_0"],
 }
 
 ATLAS_ORDER = ["hero", "slime", "moth", "spore", "boss", "portal", "checkpoint", "tiles",
-               "bg_far", "bg_mid", "bg_near"]
+               "cave_wall", "bg_far", "bg_mid", "bg_near"]
 
 
 def build_all() -> dict:
@@ -1395,6 +1384,9 @@ def build_all() -> dict:
 
     sheet, frames = gen_tiles()
     add_sprite("tiles", sheet, frames)
+    save_png(gen_cave_wall(), SPRITES_DIR / "cave_wall.png", PALETTE)
+    atlas["cave_wall"] = {"file": "cave_wall.png",
+                          "frames": {"cave_wall_0": {"x": 0, "y": 0, "w": 32, "h": 32}}}
     write_json({"tile": 16, "columns": 8, "rows": 2, "frameW": 16, "frameH": 16, "frames": frames},
                SPRITES_DIR / "tiles.json")
 

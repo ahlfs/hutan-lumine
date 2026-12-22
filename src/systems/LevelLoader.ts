@@ -1,7 +1,16 @@
 import Phaser from 'phaser';
 import { HERO, TILE } from '../config';
 import type { EntityDef, ParsedLevel } from '../levels/schema';
+import { colorOf, PALETTE } from '../palette';
 import { addBitmapText } from '../ui/bitmapText';
+
+/** Label dunia di atas checkpoint: panah menunjuk ke bawah + tulisan CHECKPOINT. */
+export interface CheckpointMarker {
+  root: Phaser.GameObjects.Container;
+  text: Phaser.GameObjects.BitmapText;
+  arrow: Phaser.GameObjects.Graphics;
+  bob: Phaser.Tweens.Tween;
+}
 
 export interface SpawnedEntities {
   playerStart: { x: number; y: number };
@@ -14,6 +23,7 @@ export interface SpawnedEntities {
   portal: Phaser.Physics.Arcade.Sprite | null;
   movingPlatforms: Phaser.Physics.Arcade.Sprite[];
   signs: Phaser.GameObjects.BitmapText[];
+  checkpointMarkers: CheckpointMarker[];
 }
 
 export interface TilemapBuild {
@@ -64,9 +74,16 @@ export function buildTilemap(scene: Phaser.Scene, parsed: ParsedLevel): TilemapB
       const cy = centerY(y);
       if (kind === 'solid') {
         const covered = y > 0 && tiles[y - 1][x] === 'solid';
+        const belowAir = y + 1 < data.height && tiles[y + 1][x] !== 'solid';
         const frame = covered ? 'ground_mid' : 'ground_top';
         const tile = solids.create(cx, cy, 'tiles', frame) as Phaser.Physics.Arcade.Sprite;
         tile.setDepth(0);
+        // Sisi bawah bebatuan yang menggantung (atap gua, bibir mulut gua) memakai
+        // tepi berlumut yang dicerminkan -> mulut gua terbaca dari luar.
+        if (covered && belowAir) {
+          tile.setFrame('ground_top');
+          tile.setFlipY(true);
+        }
       } else if (kind === 'oneway') {
         const tile = oneway.create(cx, cy, 'tiles', 'oneway') as Phaser.Physics.Arcade.Sprite;
         tile.setDepth(1);
@@ -97,6 +114,36 @@ function addSign(scene: Phaser.Scene, e: EntityDef, cx: number, cy: number): Pha
   return label;
 }
 
+/**
+ * Label "CHECKPOINT" + panah bawah di atas sprite checkpoint supaya pemain tidak
+ * mengira itu musuh. Container melayang 2 px naik-turun; diaktifkan → teks jadi AQUA
+ * lalu memudar (lihat Game.activateCheckpoint).
+ */
+export function addCheckpointMarker(scene: Phaser.Scene, cp: Phaser.Physics.Arcade.Sprite): CheckpointMarker {
+  // Sprite checkpoint 16x32 ber-origin tengah: puncak visualnya cp.y - 16.
+  const root = scene.add.container(cp.x, cp.y - 16 - 2).setDepth(2);
+  const arrow = scene.add.graphics();
+  arrow.fillStyle(colorOf(PALETTE[14]), 1);
+  // Panah 7x4 px, ujung bawah di (0, 0) lokal.
+  arrow.fillRect(-3, -3, 7, 1);
+  arrow.fillRect(-2, -2, 5, 1);
+  arrow.fillRect(-1, -1, 3, 1);
+  arrow.fillRect(0, 0, 1, 1);
+  const text = addBitmapText(scene, 0, -5, 'CHECKPOINT', 8)
+    .setOrigin(0.5, 1)
+    .setTint(colorOf(PALETTE[15]));
+  root.add([arrow, text]);
+  const bob = scene.tweens.add({
+    targets: root,
+    y: root.y + 2,
+    duration: 620,
+    yoyo: true,
+    repeat: -1,
+    ease: 'Sine.easeInOut',
+  });
+  return { root, text, arrow, bob };
+}
+
 /** Buat semua entity gameplay dari definisi level. Koordinat entity = koordinat tile. */
 export function spawnEntities(
   scene: Phaser.Scene,
@@ -115,6 +162,7 @@ export function spawnEntities(
     portal: null,
     movingPlatforms: [],
     signs: [],
+    checkpointMarkers: [],
   };
 
   for (const e of entities) {
@@ -174,7 +222,10 @@ export function spawnEntities(
         cp.setDepth(1).setImmovable(true);
         noGravity(cp);
         cp.play('checkpoint_off');
+        const marker = addCheckpointMarker(scene, cp);
+        cp.setData('marker', marker);
         spawned.checkpoints.push(cp);
+        spawned.checkpointMarkers.push(marker);
         break;
       }
       case 'goal_portal': {

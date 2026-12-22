@@ -87,7 +87,7 @@ function renderRows(width, height, top, extra = new Map()) {
 }
 
 /** Slot entitas unik: cari kolom flat (lebar minW) terdekat dari targetX, berjarak `gap` dari yang lain. */
-function makePlacer(top) {
+function makePlacer(top, avoid = new Set()) {
   const used = [];
   const W = top.length;
   return {
@@ -101,8 +101,10 @@ function makePlacer(top) {
         const t = top[x];
         if (t === null) continue;
         let ok = true;
-        for (let i = 0; i < minW; i++) {
-          if (top[x + i] !== t) {
+        // jangan menaruh entity di dalam pilar batu gua (atau menempel dindingnya)
+        if (avoid.has(x - 1) || avoid.has(x + minW)) ok = false;
+        for (let i = 0; i < minW && ok; i++) {
+          if (top[x + i] !== t || avoid.has(x + i)) {
             ok = false;
             break;
           }
@@ -137,6 +139,67 @@ function bridgePits(pits, top, extra, { pick = () => true, minX = 20, maxX = 1e9
   return chosen;
 }
 
+/**
+ * Rencanakan gua: ruang gelap harus berupa gua batu sungguhan, bukan kotak gelap
+ * mengambang di udara. Tiap gua punya atap batu (baris 0..ceilRow), dua pilar
+ * dinding di kiri/kanan dengan pintu masuk setinggi `doorH` tile di atas tanah,
+ * dan interior kosong setinggi `interiorH` tile di atas lantai tertinggi.
+ */
+function planCaves(top, spans, { interiorH = 9, doorH = 4 } = {}) {
+  const W = top.length;
+  return spans.map((span) => {
+    let a = Math.max(3, span.x0);
+    let b = Math.min(W - 3, span.x1);
+    // rapikan batas ke kolom yang berdiri di tanah (bukan mulut jurang)
+    while (a < b - 12 && (top[a - 1] === null || top[a - 2] === null)) a++;
+    while (b > a + 12 && (top[b + 1] === null || top[b + 2] === null)) b--;
+    for (const x of [a - 2, a - 1, b + 1, b + 2]) {
+      if (top[x] === null) throw new Error(`gua ${span.x0}..${span.x1} tidak punya batas solid (x=${x})`);
+    }
+    let baseY = Infinity;
+    for (let x = a - 2; x <= b + 2; x++) {
+      if (top[x] !== null) baseY = Math.min(baseY, top[x]);
+    }
+    const ceilRow = baseY - interiorH - 1;
+    if (ceilRow < 1) throw new Error(`gua ${a}..${b}: atap tidak muat (ceilRow ${ceilRow})`);
+    return { a, b, ceilRow, doorH };
+  });
+}
+
+function caveWallCols(caves) {
+  const s = new Set();
+  for (const c of caves) {
+    for (const x of [c.a - 2, c.a - 1, c.b + 1, c.b + 2]) s.add(x);
+  }
+  return s;
+}
+
+/** Tulis batu gua ke `extra` (atap + pilar berpintu) dan kembalikan darkZone interiornya. */
+function buildCave(extra, top, cave, mapH) {
+  const { a, b, ceilRow, doorH } = cave;
+  // Pilar 2 tile tebal supaya mulut gua terbaca sebagai batu padat, bukan garis tipis.
+  for (let x = a - 2; x <= b + 2; x++) {
+    const isWall = x < a || x > b;
+    if (isWall) {
+      const doorTop = top[x] - doorH;
+      for (let y = 0; y < doorTop; y++) extra.set(`${x},${y}`, '#');
+    } else {
+      for (let y = 0; y <= ceilRow; y++) extra.set(`${x},${y}`, '#');
+    }
+  }
+  // Bibir lengkung mulut gua: 1 tile di dalam mulut langit-langit turun ke bingkai
+  // pintu, lalu 1 tile berikutnya bertangga -> bukaan tampak melengkung, bukan kotak.
+  for (const [x, wallTop] of [[a, top[a - 1]], [b, top[b + 1]]]) {
+    const doorTop = wallTop - doorH;
+    for (let y = ceilRow + 1; y < doorTop; y++) extra.set(`${x},${y}`, '#');
+  }
+  const leftTop = top[a - 1] - doorH;
+  const rightTop = top[b + 1] - doorH;
+  for (let y = ceilRow + 1; y < leftTop - 2; y++) extra.set(`${a + 1},${y}`, '#');
+  for (let y = ceilRow + 1; y < rightTop - 2; y++) extra.set(`${b - 1},${y}`, '#');
+  return { x: a, y: ceilRow + 1, w: b - a + 1, h: mapH - (ceilRow + 1) };
+}
+
 function buildLevel1() {
   const spec = {
     width: 220,
@@ -154,7 +217,12 @@ function buildLevel1() {
     flatMax: 11,
   };
   const { top, pits } = genTerrain(spec);
-  const place = makePlacer(top);
+  // Dua gua batu: interior lebar 21 tile (tes meminta 18..22).
+  const caves = planCaves(top, [
+    { x0: 56, x1: 76 },
+    { x0: 139, x1: 159 },
+  ]);
+  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
   const entities = [];
 
@@ -186,10 +254,7 @@ function buildLevel1() {
   const px = spec.width - 5;
   entities.push({ type: 'goal_portal', x: px, y: groundY(px) });
 
-  const darkZones = [
-    { x: 56, y: 13, w: 20, h: 12 },
-    { x: 140, y: 14, w: 18, h: 11 },
-  ];
+  const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
   return {
     name: 'Hutan Tepi',
@@ -222,7 +287,12 @@ function buildLevel2() {
     flatMax: 10,
   };
   const { top, pits } = genTerrain(spec);
-  const place = makePlacer(top);
+  // 5 gua batu membagi level (interior lebar ~42 tile, setelah dirapikan ≥ 30).
+  const caves = planCaves(top, [0, 1, 2, 3, 4].map((i) => {
+    const x0 = 16 + i * 47;
+    return { x0, x1: Math.min(x0 + 41, spec.width - 3) };
+  }));
+  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
   const entities = [];
   const groundY = (x) => top[x] - 1;
@@ -249,12 +319,8 @@ function buildLevel2() {
     entities.push({ type: 'platform_move', x: vx, y: top[vx] - 3, dx: 0, dy: -4 });
   }
 
-  // 5 darkZone besar membagi level.
-  const darkZones = [];
-  for (let i = 0; i < 5; i++) {
-    const x = 16 + i * 47;
-    darkZones.push({ x, y: 1, w: Math.min(42, spec.width - x - 2), h: 36 });
-  }
+  // 5 darkZone gua batu.
+  const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
   // 6 spora tersembunyi di area gelap + 3 slime + 3 moth.
   for (const tx of [40, 74, 104, 142, 176, 214]) {
@@ -307,11 +373,17 @@ function buildLevel3() {
     flatMax: 10,
   };
   const { top, pits } = genTerrain(spec);
-  const place = makePlacer(top);
+  const arenaStart = spec.width - spec.tailFlat;
+  // Tiga gua batu: dua di lintasan, satu membungkus arena boss.
+  const caves = planCaves(top, [
+    { x0: 28, x1: 63 },
+    { x0: 118, x1: 157 },
+    { x0: arenaStart - 8, x1: Math.min(arenaStart + 35, spec.width - 3) },
+  ]);
+  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
   const entities = [];
   const groundY = (x) => top[x] - 1;
-  const arenaStart = spec.width - spec.tailFlat;
 
   place.mark(3);
   entities.push({ type: 'player_start', x: 3, y: groundY(3) });
@@ -329,11 +401,7 @@ function buildLevel3() {
     entities.push({ type: 'platform_move', x: vx, y: top[vx] - 3, dx: 0, dy: -4 });
   }
 
-  const darkZones = [
-    { x: 28, y: 6, w: 36, h: 30 },
-    { x: 118, y: 1, w: 40, h: 36 },
-    { x: arenaStart - 8, y: 4, w: 44, h: 32 },
-  ];
+  const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
   for (const tx of [52, 100, 170]) {
     const x = place.spot(tx, 3, 8);

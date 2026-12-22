@@ -1,6 +1,12 @@
 export const VIEW = { w: 480, h: 270 } as const;
 export const TILE = 16;
 export const HERO = 32;
+/**
+ * Offset pusat lentera dari pusat sprite hero (frame 32x32, menghadap kanan).
+ * Harus cocok dengan LANTERN_FRAME_CENTRE di tools/asset_pipeline/gen_programmatic.py:
+ * pusat lentera di frame (22.5, 6.0), pusat sprite di (16, 16).
+ */
+export const LANTERN = { x: 6.5, y: -10 } as const;
 export const TUNING = {
   runAccel: 900, runMax: 110, drag: 1200, gravity: 620, jump: 235, jumpCut: 0.45,
   coyoteMs: 100, jumpBufferMs: 120,

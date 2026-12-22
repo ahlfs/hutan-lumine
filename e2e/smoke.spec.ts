@@ -9,6 +9,7 @@ declare global {
       sporePos?: () => Array<{ x: number; y: number }>;
       bossPos?: () => { x: number; y: number } | null;
       terrain?: () => { width: number; height: number; top: Array<number | null> };
+      checkpointLabels?: () => Array<{ text: string; x: number; y: number; alpha: number; visible: boolean }>;
       probe?: () => {
         body: { blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
       };
@@ -233,6 +234,51 @@ test('game over: tiga kali kena lalu retry mengembalikan 3 nyawa', async ({ page
   await tap(page, 'Enter');
   await waitScene(page, 'Game');
   expect((await state(page)).lives).toBe(3);
+});
+
+test.describe('hero lentera & gua', () => {
+  test('sumber cahaya glow ada di lentera ujung tongkat dan terbalik saat menghadap kiri', async ({ page }) => {
+    await openGame(page, 1);
+    const right = await state(page);
+    expect(right.player.lantern.x - right.player.x).toBeGreaterThan(4);
+    expect(right.player.lantern.y - right.player.y).toBeLessThan(-4);
+
+    await page.keyboard.down('ArrowLeft');
+    await page.waitForTimeout(300);
+    await page.keyboard.up('ArrowLeft');
+    await page.waitForTimeout(120);
+    const left = await state(page);
+    expect(left.player.lantern.x - left.player.x).toBeLessThan(-4);
+
+    // saat glow ditahan, lubang cahaya mengikuti lentera (bukan pusat badan)
+    const before = await state(page);
+    await page.keyboard.down('x');
+    await page.waitForTimeout(350);
+    const glowing = await state(page);
+    await page.keyboard.up('x');
+    expect(glowing.glowOn).toBe(true);
+    expect(glowing.glowRadius).toBeGreaterThanOrEqual(90);
+    expect(Math.abs(glowing.player.lantern.x - glowing.player.x)).toBeGreaterThan(4);
+    expect(before.glowRadius).toBeLessThan(20);
+  });
+
+  test('checkpoint: label CHECKPOINT + panah di atasnya, memudar setelah diaktifkan', async ({ page }) => {
+    await openGame(page, 1);
+    // checkpoint level 1 ada di tile x=110; berhenti 56 px sebelumnya
+    await page.evaluate(() => window.__hutan!.teleport!(110 * 16 - 56, 24 * 16));
+    await page.waitForTimeout(500);
+    const labels = await page.evaluate(() => window.__hutan!.checkpointLabels?.() ?? []);
+    expect(labels).toHaveLength(1);
+    expect(labels[0].text).toBe('CHECKPOINT');
+    expect(labels[0].visible).toBe(true);
+    expect(labels[0].alpha).toBeGreaterThan(0.9);
+
+    await page.evaluate(() => window.__hutan!.teleport!(110 * 16 + 8, 24 * 16));
+    await page.waitForTimeout(1600);
+    const after = await page.evaluate(() => window.__hutan!.checkpointLabels?.() ?? []);
+    expect(after.every((l) => !l.visible || l.alpha < 0.2)).toBe(true);
+    expect((await state(page)).hasCheckpoint).toBe(true);
+  });
 });
 
 test.describe('mobile', () => {

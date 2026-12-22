@@ -2,14 +2,31 @@ import Phaser from 'phaser';
 import { TILE, TUNING, VIEW } from '../config';
 import type { DarkZone } from '../levels/schema';
 import { createEnergy, stepEnergy, type EnergyState } from './energy';
-import { circleIntersectsRect, stepGlowRadius } from './glowMath';
+import { circleIntersectsRect, ERASE_RINGS, eraseRingAlpha, eraseRingRadius, stepGlowRadius } from './glowMath';
 
 const DARK_COLOR = 0x000000;
-const DARK_ALPHA = 0.92;
 const MASK_DEPTH = 1000;
 const REVEAL_CHECK_FRAMES = 4;
 const REVEAL_LIT_FRAME = 'reveal_solid';
 const REVEAL_DARK_FRAME = 'reveal_silhouette';
+const HALO_KEY = 'glow_halo';
+const HALO_SIZE = 64;
+const HALO_ALPHA = 0.55;
+/** Halo kecil yang selalu ada di lentera walau glow tidak ditahan (lentera tetap menyala redup). */
+const HALO_AMBIENT_ALPHA = 0.3;
+const HALO_AMBIENT_SCALE = 0.5;
+/**
+ * Bayangan tepi darkZone (inset x dari kiri/kanan, alpha tumpuk source-over).
+ * Mulut gua memudar perlahan ke gelap sepanjang ~88 px (bukan garis vertikal lurus),
+ * lalu pekat di tengah gua. Gabungan: 0.18 -> 0.45 -> 0.68 -> 0.85 -> 0.92 (DARK_ALPHA).
+ */
+const ZONE_BANDS = [
+  { inset: 0, alpha: 0.18 },
+  { inset: 16, alpha: 0.329 },
+  { inset: 36, alpha: 0.418 },
+  { inset: 60, alpha: 0.531 },
+  { inset: 88, alpha: 0.467 },
+] as const;
 
 /** Tile reveal yang dikelola Glow. Rect dalam koordinat world (px). */
 export interface GlowRevealTile {
@@ -49,6 +66,23 @@ export function applyRevealTile(
   }
 }
 
+/** Tekstur halo radial (additive) untuk cahaya lentera; dibuat sekali per game. */
+function ensureHaloTexture(scene: Phaser.Scene): void {
+  if (scene.textures.exists(HALO_KEY)) return;
+  const canvas = scene.textures.createCanvas(HALO_KEY, HALO_SIZE, HALO_SIZE);
+  if (!canvas) return;
+  const ctx = canvas.getContext();
+  const c = HALO_SIZE / 2;
+  const grad = ctx.createRadialGradient(c, c, 1, c, c, c);
+  grad.addColorStop(0, 'rgba(214,251,242,0.85)');   // MIST
+  grad.addColorStop(0.28, 'rgba(143,245,224,0.42)'); // AQUA
+  grad.addColorStop(0.58, 'rgba(53,199,192,0.16)');  // CYAN
+  grad.addColorStop(1, 'rgba(53,199,192,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, HALO_SIZE, HALO_SIZE);
+  canvas.refresh();
+}
+
 /**
  * Sistem glow: energy (stepEnergy), radius yang dianimasikan, topeng kegelapan
  * (RenderTexture layar penuh, darkZone digambar lalu digerus lingkaran glow),
@@ -62,6 +96,7 @@ export class Glow {
 
   private readonly rt: Phaser.GameObjects.RenderTexture;
   private readonly brush: Phaser.GameObjects.Graphics;
+  private readonly halo: Phaser.GameObjects.Image;
   private readonly reveals: GlowRevealTile[] = [];
   private hiddenEntities: GlowHiddenEntity[] = [];
   private zones: DarkZone[];
@@ -87,6 +122,13 @@ export class Glow {
     this.rt.setVisible(false);
     // Kuas lingkaran untuk erase; tidak masuk display list.
     this.brush = scene.make.graphics({ x: 0, y: 0 }, false);
+    // Halo aditif di atas topeng: cahaya lentera "bocor" ke kegelapan di sekitarnya.
+    ensureHaloTexture(scene);
+    this.halo = scene.add
+      .image(0, 0, HALO_KEY)
+      .setDepth(MASK_DEPTH + 2)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setVisible(false);
   }
 
   setDarkZones(zones: DarkZone[]): void {
@@ -116,6 +158,7 @@ export class Glow {
     this.radius = stepGlowRadius(this.radius, this.active, dtMs);
 
     this.renderMask();
+    this.updateHalo();
 
     this.frame++;
     if (this.frame % REVEAL_CHECK_FRAMES === 0 || this.active !== wasActive) this.updateReveals();
@@ -136,6 +179,17 @@ export class Glow {
   destroy(): void {
     this.brush.destroy();
     this.rt.destroy();
+    this.halo.destroy();
+  }
+
+  private updateHalo(): void {
+    const t = TUNING.glowRadius > 0 ? Math.min(1, this.radius / TUNING.glowRadius) : 0;
+    // Lentera tetap berpijar redup saat glow tidak ditahan; menyala penuh saat ditahan.
+    this.halo
+      .setVisible(true)
+      .setPosition(this.playerX, this.playerY)
+      .setScale(HALO_AMBIENT_SCALE + t * (1.5 - HALO_AMBIENT_SCALE))
+      .setAlpha(Math.max(HALO_AMBIENT_ALPHA, HALO_ALPHA * t));
   }
 
   private renderMask(): void {
@@ -167,15 +221,35 @@ export class Glow {
       this.maskVisible = true;
     }
     this.rt.clear();
-    for (const r of rects) this.rt.fill(DARK_COLOR, DARK_ALPHA, r.x, r.y, r.w, r.h);
+    for (const r of rects) this.fillFeathered(r);
 
     if (this.radius > 0) {
       const sx = this.playerX - scrollX;
       const sy = this.playerY - scrollY;
-      this.brush.clear();
-      this.brush.fillStyle(0xffffff, 1);
-      this.brush.fillCircle(0, 0, this.radius);
-      this.rt.erase(this.brush, sx, sy);
+      // Cincin dari luar ke dalam: pusat kena semua cincin (hampir terang),
+      // tepi hanya kena cincin terluar (tetap gelap) -> gradasi cahaya lembut.
+      for (let k = ERASE_RINGS; k >= 1; k--) {
+        const r = eraseRingRadius(this.radius, k);
+        if (r < 1) continue;
+        this.brush.clear();
+        this.brush.fillStyle(0xffffff, eraseRingAlpha(k));
+        this.brush.fillCircle(0, 0, r);
+        this.rt.erase(this.brush, sx, sy);
+      }
+    }
+  }
+
+  /**
+   * Isi rect kegelapan dengan tepi kiri/kanan berbayang (feather) supaya mulut gua tidak
+   * terbaca sebagai kotak hitam bertepi lurus: beberapa lapis rect konsentris, alpha
+   * menumpuk source-over hingga mendekati DARK_ALPHA di bagian tengah gua.
+   */
+  private fillFeathered(r: { x: number; y: number; w: number; h: number }): void {
+    for (const band of ZONE_BANDS) {
+      const inset = Math.min(band.inset, Math.floor(r.w / 2));
+      const w = r.w - inset * 2;
+      if (w <= 0) continue;
+      this.rt.fill(DARK_COLOR, band.alpha, r.x + inset, r.y, w, r.h);
     }
   }
 

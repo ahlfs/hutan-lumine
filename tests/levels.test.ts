@@ -102,6 +102,33 @@ describe('level konten', () => {
     expect(l3.darkZones.some((z) => boss.x >= z.x && boss.x <= z.x + z.w)).toBe(true);
   });
 
+  it('setiap darkZone adalah gua batu: ada atap, pilar dinding, dan pintu masuk', () => {
+    for (const level of LEVELS) {
+      const { tiles } = parseLevel(level);
+      expect(level.darkZones.length).toBeGreaterThan(0);
+      for (const z of level.darkZones) {
+        const mid = z.x + Math.floor(z.w / 2);
+        // atap batu tepat di atas interior, dan ruang tengah gua kosong
+        for (let x = z.x; x < z.x + z.w; x++) {
+          expect(tiles[z.y - 1][x]).toBe('solid');
+        }
+        expect(tiles[z.y][mid]).toBe('empty');
+        expect(tiles[z.y][z.x]).toBe('solid'); // bibir lengkung mulut gua
+        // pilar batu 2 tile di kiri & kanan interior, dengan bukaan pintu di dekat lantai
+        for (const wx of [z.x - 2, z.x - 1, z.x + z.w, z.x + z.w + 1]) {
+          expect(tiles[z.y - 1][wx]).toBe('solid');
+        }
+        for (const wx of [z.x - 1, z.x + z.w]) {
+          let door = 0;
+          for (let y = z.y; y < level.height; y++) {
+            if (tiles[y][wx] === 'empty') door++;
+          }
+          expect(door).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
   it('setiap entity berdiri di dalam area yang flat (tidak menempel tebing)', () => {
     for (const level of LEVELS) {
       const tiles = parseLevel(level).tiles;
