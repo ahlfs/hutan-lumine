@@ -40,8 +40,12 @@ export class Player {
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     body.setAllowGravity(false);
     body.setSize(TUNING.hitbox.w, TUNING.hitbox.h);
-    // Offset tengah horizontal, kaki menempel di ground line (dasar frame).
-    body.setOffset((HERO_FRAME - TUNING.hitbox.w) / 2, HERO_FRAME - TUNING.hitbox.h);
+    // Offset tengah horizontal; dasar badan diberi inset `bottomInset` agar sol
+    // sepatu menempel di garis tanah (sebelumnya kotak melewati kaki 2 px).
+    body.setOffset(
+      (HERO_FRAME - TUNING.hitbox.w) / 2,
+      HERO_FRAME - TUNING.hitbox.h - TUNING.hitbox.bottomInset,
+    );
     this.sprite.play('idle');
   }
 
@@ -97,6 +101,9 @@ export class Player {
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.scene.tweens.killTweensOf(this.sprite);
     body.reset(x, y);
+    // `reset` menaruh badan di pojok kiri-atas frame tanpa offset; samakan langsung
+    // dengan preUpdate frame berikutnya supaya badan sudah di posisi benar saat itu juga.
+    body.updateFromGameObject();
     this.motion = createMotion();
     this.dying = false;
     this.sprite.setVelocity(0, 0);

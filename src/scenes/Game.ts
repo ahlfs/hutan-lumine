@@ -30,6 +30,23 @@ const FALL = { marginPx: 128, killPx: 32 } as const;
 const SHOT_LIFETIME_MS = 5000;
 const BOSS_AWAKE_PX = 420;
 
+/** Kotak fisik sprite relatif pojok kiri-atas frame (untuk verifikasi siluet). */
+function bodyLocal(kind: string, s: Phaser.Physics.Arcade.Sprite) {
+  const b = s.body as Phaser.Physics.Arcade.Body;
+  const fw = s.frame.width;
+  const fh = s.frame.height;
+  return {
+    kind,
+    frame: { w: fw, h: fh },
+    local: {
+      x: Math.round(b.x - (s.x - fw * 0.5)),
+      y: Math.round(b.y - (s.y - fh * 0.5)),
+      w: b.width,
+      h: b.height,
+    },
+  };
+}
+
 export class Game extends Phaser.Scene {
   private level = 1;
   private levelIndex = 0;
@@ -830,6 +847,17 @@ export class Game extends Phaser.Scene {
             ...this.moths.filter((m) => m.alive).map((m) => ({ kind: 'moth', x: m.sprite.x, y: m.sprite.y })),
             ...this.plants.filter((p) => p.alive).map((p) => ({ kind: 'plant', x: p.sprite.x, y: p.sprite.y })),
           ],
+        enemyBody: () =>
+          [
+            ...this.slimes.filter((s) => s.alive).map((s) => bodyLocal('slime', s.sprite)),
+            ...this.moths.filter((m) => m.alive).map((m) => bodyLocal('moth', m.sprite)),
+            ...this.plants.filter((p) => p.alive).map((p) => bodyLocal('plant', p.sprite)),
+          ],
+        enemyOverlap: (kind: 'slime' | 'moth' | 'plant') => {
+          if (!this.player) return false;
+          const list = kind === 'slime' ? this.slimes : kind === 'moth' ? this.moths : this.plants;
+          return list.some((e) => e.alive && this.physics.overlap(this.player!.sprite, e.sprite));
+        },
         boxPos: () => this.boxes.map((b) => ({ x: b.sprite.x, y: b.sprite.y, used: b.used })),
         sporePos: () =>
           (this.tilemap?.spawned.spores ?? [])

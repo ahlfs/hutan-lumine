@@ -6,12 +6,19 @@ declare global {
       getState: () => Record<string, any>;
       teleport?: (x: number, y: number) => void;
       enemyPos?: () => Array<{ kind: string; x: number; y: number }>;
+      enemyBody?: () => Array<{
+        kind: string;
+        frame: { w: number; h: number };
+        local: { x: number; y: number; w: number; h: number };
+      }>;
+      enemyOverlap?: (kind: 'slime' | 'moth' | 'plant') => boolean;
       sporePos?: () => Array<{ x: number; y: number }>;
       bossPos?: () => { x: number; y: number } | null;
       terrain?: () => { width: number; height: number; top: Array<number | null> };
       checkpointLabels?: () => Array<{ text: string; x: number; y: number; alpha: number; visible: boolean }>;
       probe?: () => {
-        body: { blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
+        sprite: { x: number; y: number };
+        body: { x: number; y: number; w: number; h: number; blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
       };
       scene?: { registry: { get: (key: string) => any } };
       player?: { sprite?: { frame?: { name?: string } } };
@@ -745,5 +752,147 @@ test.describe('cerita: kartu pembuka & penutup', () => {
     await page.waitForTimeout(2300);
     await tap(page, 'Enter');
     await waitScene(page, 'Title', 8_000);
+  });
+});
+
+test.describe('hitbox mengikuti siluet sprite', () => {
+  type Sil = { minx: number; maxx: number; miny: number; maxy: number; empty: number; total: number };
+
+  /** Baca frame atlas di browser, hitung siluet piksel opak + piksel kosong di dalam `box`. */
+  const silhouettes = (
+    page: Page,
+    sheet: 'hero' | 'slime' | 'moth' | 'plant',
+    frameRe: string,
+    box: { x: number; y: number; w: number; h: number },
+  ) =>
+    page.evaluate(
+      async ({ sheet, frameRe, box }) => {
+        const atlas = await (await fetch('/assets/sprites/atlas.json')).json();
+        const info = atlas.images[sheet];
+        const img = new Image();
+        img.src = `/assets/sprites/${info.file}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const g = c.getContext('2d')!;
+        g.drawImage(img, 0, 0);
+        const re = new RegExp(frameRe);
+        const out: Record<string, Sil> = {};
+        for (const [name, fr] of Object.entries<any>(info.frames)) {
+          if (!re.test(name)) continue;
+          const d = g.getImageData(fr.x, fr.y, fr.w, fr.h).data;
+          let minx = 99;
+          let maxx = -1;
+          let miny = 99;
+          let maxy = -1;
+          let empty = 0;
+          let total = 0;
+          for (let y = 0; y < fr.h; y++) {
+            for (let x = 0; x < fr.w; x++) {
+              const on = d[(y * fr.w + x) * 4 + 3] > 8;
+              if (on) {
+                minx = Math.min(minx, x);
+                maxx = Math.max(maxx, x);
+                miny = Math.min(miny, y);
+                maxy = Math.max(maxy, y);
+              }
+              if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) {
+                total++;
+                if (!on) empty++;
+              }
+            }
+          }
+          out[name] = { minx, maxx, miny, maxy, empty, total };
+        }
+        return out;
+      },
+      { sheet, frameRe, box },
+    );
+
+  test('kotak badan pemain muat di dalam siluet hero, tidak memuat ruang kosong, dan menapak di sol', async ({ page }) => {
+    await openGame(page, 1);
+    const p = await page.evaluate(() => window.__hutan!.probe!());
+    const box = {
+      x: Math.round(p.body.x - (p.sprite.x - 16)),
+      y: Math.round(p.body.y - (p.sprite.y - 16)),
+      w: p.body.w,
+      h: p.body.h,
+    };
+    expect(box).toEqual({ x: 10, y: 7, w: 12, h: 24 });
+
+    const sil = await silhouettes(page, 'hero', '^(idle|run|jump|fall)_[0-9]+$', box);
+    const names = Object.keys(sil);
+    expect(names.length).toBeGreaterThanOrEqual(13);
+
+    // Kotak berada di dalam siluet gabungan frame gerak (termasuk tongkat, jadi lebih longgar).
+    const minx = Math.min(...names.map((n) => sil[n].minx));
+    const maxx = Math.max(...names.map((n) => sil[n].maxx));
+    const miny = Math.min(...names.map((n) => sil[n].miny));
+    const maxy = Math.max(...names.map((n) => sil[n].maxy));
+    expect(box.x).toBeGreaterThanOrEqual(minx);
+    expect(box.x + box.w - 1).toBeLessThanOrEqual(maxx);
+    expect(box.y).toBeGreaterThanOrEqual(miny);
+    expect(box.y + box.h - 1).toBeLessThanOrEqual(maxy);
+
+    // Kaki menempel: batas bawah kotak tepat di baris sol sepatu idle_0.
+    expect(box.y + box.h - 1).toBe(sil['idle_0'].maxy);
+
+    // Tidak ada frame gerak yang kotak badannya kebanyakan ruang kosong.
+    for (const n of names) {
+      expect(sil[n].empty / sil[n].total, n).toBeLessThan(0.2);
+    }
+  });
+
+  test('kotak badan slime, moth, dan tumbuhan sama dengan siluet frame-nya', async ({ page }) => {
+    await openGame(page, 1);
+    const bodies = await page.evaluate(() => window.__hutan!.enemyBody!());
+    const frames: Record<string, string> = {
+      slime: '^walk_[0-9]+$',
+      moth: '^fly_[0-9]+$',
+      plant: '^(idle|shoot)_[0-9]+$',
+    };
+    for (const kind of ['slime', 'moth', 'plant'] as const) {
+      const e = bodies.find((b) => b.kind === kind);
+      expect(e, kind).toBeTruthy();
+      expect(e!.frame).toEqual({ w: 24, h: 24 });
+      const sil = await silhouettes(page, kind, frames[kind], e!.local);
+      const names = Object.keys(sil);
+      const minx = Math.min(...names.map((n) => sil[n].minx));
+      const maxx = Math.max(...names.map((n) => sil[n].maxx));
+      const miny = Math.min(...names.map((n) => sil[n].miny));
+      const maxy = Math.max(...names.map((n) => sil[n].maxy));
+      expect({ l: e!.local.x, t: e!.local.y, r: e!.local.x + e!.local.w - 1, b: e!.local.y + e!.local.h - 1 }, kind).toEqual({
+        l: minx,
+        t: miny,
+        r: maxx,
+        b: maxy,
+      });
+    }
+  });
+
+  test('kaki 4 px di atas kepala slime tidak dihitung kena; menempel dihitung kena', async ({ page }) => {
+    await openGame(page, 1);
+    const slime = (await page.evaluate(() => window.__hutan!.enemyPos!())).find((e) => e.kind === 'slime')!;
+    expect(slime).toBeTruthy();
+    // Badan hero: atas 7, tinggi 24 → batas bawah 15 px di bawah pusat sprite.
+    // Kepala slime: baris 8 pada frame 24 → 4 px di atas pusat sprite (slime.y - 4).
+    const clear = await page.evaluate(
+      ([x, y]) => {
+        window.__hutan!.teleport!(x, y);
+        return window.__hutan!.enemyOverlap!('slime');
+      },
+      [slime.x, slime.y - 4 - 15 - 4] as const,
+    );
+    expect(clear).toBe(false);
+
+    const touch = await page.evaluate(
+      ([x, y]) => {
+        window.__hutan!.teleport!(x, y);
+        return window.__hutan!.enemyOverlap!('slime');
+      },
+      [slime.x, slime.y - 4 - 15 + 2] as const,
+    );
+    expect(touch).toBe(true);
   });
 });

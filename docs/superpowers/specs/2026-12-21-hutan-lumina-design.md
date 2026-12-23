@@ -46,8 +46,11 @@ Chroma key untuk generate: `#FF00FF` (solid, tanpa bayangan tanah, tanpa teks).
 ## 3. Mekanik inti
 
 ### 3.1 Gerak dasar
-- Viewport logis 480x270 px, tile 16 px, hero 32x32 px (hitbox 14x26, offset tengah, kaki di
-  ground line). Kamera mengikuti hero dengan deadzone, clamp ke batas level.
+- Viewport logis 480x270 px, tile 16 px, hero 32x32 px (hitbox 12x24 di tengah frame,
+  dasar 1 px di atas dasar frame supaya sol sepatu tepat menapak; revisi 2026-12-23:
+  sebelumnya 14x26 yang melewati tongkat dan 2 px di bawah kaki. Hitbox musuh mengikuti
+  bbox siluet frame-nya: slime 18x15 di (3,8), moth 22x18 di (1,1), plant 24x21 di (0,3)).
+  Kamera mengikuti hero dengan deadzone, clamp ke batas level.
 - Lari: akselerasi 900 px/s², kecepatan maks 110 px/s, gesekan 1200 px/s².
 - Loncat: kecepatan awal -235 px/s, gravitasi 620 px/s², variabel (lepas tombol memotong rise).
   Coyote time 100 ms, jump buffer 120 ms.

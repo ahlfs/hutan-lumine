@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { HERO, TILE } from '../config';
 import type { EntityDef, ParsedLevel } from '../levels/schema';
 import { colorOf, PALETTE } from '../palette';
+import { ENEMY_BODY, setFrameBody } from './spriteBody';
 import { addBitmapText } from '../ui/bitmapText';
 
 /** Label dunia di atas checkpoint: panah menunjuk ke bawah + tulisan CHECKPOINT. */
@@ -201,6 +202,7 @@ export function spawnEntities(
         const slime = scene.physics.add.sprite(cx, bottomAlignedY(e.y, 24), 'slime', 'walk_0');
         slime.setDepth(2);
         noGravity(slime);
+        setFrameBody(slime, ENEMY_BODY.slime);
         slime.play('slime_walk');
         spawned.slimes.push(slime);
         break;
@@ -209,6 +211,7 @@ export function spawnEntities(
         const moth = scene.physics.add.sprite(cx, cy, 'moth', 'fly_0');
         moth.setDepth(2);
         noGravity(moth);
+        setFrameBody(moth, ENEMY_BODY.moth);
         moth.play('moth_fly');
         spawned.moths.push(moth);
         break;
@@ -218,6 +221,7 @@ export function spawnEntities(
         const plant = scene.physics.add.sprite(cx, bottomAlignedY(e.y, 24), 'plant', 'idle_0');
         plant.setDepth(2).setImmovable(true);
         noGravity(plant);
+        setFrameBody(plant, ENEMY_BODY.plant);
         plant.play('plant_idle');
         spawned.plants.push(plant);
         break;
