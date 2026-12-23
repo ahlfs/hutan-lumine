@@ -808,6 +808,8 @@ export class Game extends Phaser.Scene {
         },
         music: this.audio.musicDirector.playing,
         musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
+        musicGain: Math.round(this.audio.musicDirector.gain * 1000) / 1000,
+        sfxGain: Math.round(this.audio.sfxGain * 1000) / 1000,
         missing: LEVELS.length === 0,
       }),
       {

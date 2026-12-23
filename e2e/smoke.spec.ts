@@ -708,6 +708,8 @@ test.describe('cerita: kartu pembuka & penutup', () => {
     await tap(page, 'Escape');
     await waitScene(page, 'Pause');
     await page.waitForTimeout(240);
+    // Opsi jeda sekarang: LANJUT, SETELAN, ULANG LEVEL, TITLE → turun 3 kali ke TITLE.
+    await tap(page, 'ArrowDown', 90);
     await tap(page, 'ArrowDown', 90);
     await tap(page, 'ArrowDown', 90);
     await tap(page, 'Enter');

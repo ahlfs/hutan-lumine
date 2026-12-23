@@ -41,6 +41,7 @@ export class MusicDirector {
   private key: BgmName | null = null;
   private muted = false;
   private duckScale = 1;
+  private gainScale = 1;
 
   constructor(private readonly sound: SoundManagerLike) {}
 
@@ -56,6 +57,11 @@ export class MusicDirector {
 
   get isMuted(): boolean {
     return this.muted;
+  }
+
+  /** Pengali volume dari pengaturan pemain (1 = normal, 0.8 = 80%, 0 = bisu). */
+  get gain(): number {
+    return this.gainScale;
   }
 
   get activeVolume(): number {
@@ -99,6 +105,11 @@ export class MusicDirector {
     this.muted = !!muted;
   }
 
+  /** Gain dari pengaturan volume pemain (0..1); lagu aktif menyusul lewat fade. */
+  setGain(scale: number): void {
+    this.gainScale = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+  }
+
   /** Majukan fade berdasarkan delta waktu game (ms). */
   update(dtMs: number): void {
     const dt = Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
@@ -106,7 +117,7 @@ export class MusicDirector {
     const outStep = (dt / MUSIC_FADE_OUT_MS) * MUSIC_VOLUME;
 
     if (this.current) {
-      const target = this.muted ? 0 : MUSIC_VOLUME * this.current.peak * this.duckScale;
+      const target = this.muted ? 0 : MUSIC_VOLUME * this.current.peak * this.duckScale * this.gainScale;
       this.current.vol = approach(this.current.vol, target, inStep);
       this.current.snd.setVolume(this.current.vol);
     }

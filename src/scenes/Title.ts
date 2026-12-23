@@ -43,6 +43,11 @@ const LAYOUT = {
   creditY: 242,
   creditLineGap: 11,
   creditSize: 8,
+  settingsBtnX: 420,
+  settingsBtnY: 244,
+  settingsBtnW: 96,
+  settingsBtnH: 18,
+  settingsBtnSize: 8,
   scrollFar: 0.006,
   scrollMid: 0.012,
   scrollNear: 0.022,
@@ -112,6 +117,8 @@ export class Title extends Phaser.Scene {
   private buttonRoot!: Phaser.GameObjects.Container;
   private footerRoot!: Phaser.GameObjects.Container;
   private heroRoot!: Phaser.GameObjects.Container;
+  private settingsBg!: Phaser.GameObjects.Graphics;
+  private resumedAt = 0;
 
   constructor() {
     super('Title');
@@ -126,6 +133,7 @@ export class Title extends Phaser.Scene {
     this.best = new Map();
     this.starting = false;
     this.entranceDoneAt = 0;
+    this.resumedAt = 0;
 
     ensureFxTextures(this);
     this.audio = createAudioBus(this);
@@ -144,6 +152,10 @@ export class Title extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.inputMap.reset();
     });
+    // Kembali dari halaman SETELAN: beri jeda singkat sebelum menerima input lagi.
+    this.events.off(Phaser.Scenes.Events.RESUME, this.handleResume, this);
+    this.events.on(Phaser.Scenes.Events.RESUME, this.handleResume, this);
+    kb?.on('keydown-S', () => this.openSettings());
 
     // BGM milik game: kalau sudah pernah ada interaksi, lagu langsung jalan; kalau
     // belum (autoplay policy), gestur pertama yang membunyikannya.
@@ -154,6 +166,10 @@ export class Title extends Phaser.Scene {
 
     this.cameras.main.fadeIn(280, 11, 10, 20);
 
+    this.setDebug();
+  }
+
+  private setDebug(): void {
     exposeDebug(() => ({
       sceneKey: 'Title',
       selected: this.selected,
@@ -162,7 +178,23 @@ export class Title extends Phaser.Scene {
       transitioning: this.starting,
       music: this.audio.musicDirector.playing,
       musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
+      musicGain: Math.round(this.audio.musicDirector.gain * 1000) / 1000,
+      sfxGain: Math.round(this.audio.sfxGain * 1000) / 1000,
     }));
+  }
+
+  private handleResume(): void {
+    this.resumedAt = this.time.now;
+    // Scene ini aktif lagi setelah halaman SETELAN ditutup: pasang ulang getState
+    // supaya status debug menunjuk ke Title, bukan snapshot halaman pengaturan.
+    this.setDebug();
+  }
+
+  private openSettings(): void {
+    if (this.starting || !this.scene.isActive()) return;
+    this.audio.play('ui_confirm');
+    this.scene.launch('Settings', { from: 'Title' });
+    this.scene.pause();
   }
 
   update(_time: number, delta: number): void {
@@ -175,6 +207,7 @@ export class Title extends Phaser.Scene {
 
     if (this.starting) return;
     this.inputMap.update();
+    if (this.time.now - this.resumedAt < 220) return;
     if (this.inputMap.leftPressed) this.moveSelection(-1);
     if (this.inputMap.rightPressed) this.moveSelection(1);
     if (this.inputMap.enterPressed || this.inputMap.jumpPressed) this.startSelected();
@@ -458,6 +491,34 @@ export class Title extends Phaser.Scene {
         shadow: PALETTE[0],
       });
       this.footerRoot.add(t.root);
+    });
+
+    // Tombol pengaturan: sudut kanan bawah, bisa diklik/disentuh atau tombol S.
+    this.settingsBg = this.add.graphics();
+    const settingsLabel = addShadowText(this, LAYOUT.settingsBtnX, LAYOUT.settingsBtnY, 'SETELAN [S]', LAYOUT.settingsBtnSize, {
+      origin: [0.5, 0.5],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[10],
+      shadow: PALETTE[0],
+    });
+    const settingsZone = this.add
+      .zone(LAYOUT.settingsBtnX, LAYOUT.settingsBtnY, LAYOUT.settingsBtnW, LAYOUT.settingsBtnH)
+      .setInteractive({ useHandCursor: true });
+    settingsZone.on('pointerover', () => this.drawSettingsButton(true));
+    settingsZone.on('pointerout', () => this.drawSettingsButton(false));
+    settingsZone.on('pointerdown', () => this.openSettings());
+    this.drawSettingsButton(false);
+    this.footerRoot.add([this.settingsBg, settingsLabel.root, settingsZone]);
+  }
+
+  private drawSettingsButton(hover: boolean): void {
+    drawPanel(this.settingsBg, LAYOUT.settingsBtnX, LAYOUT.settingsBtnY, LAYOUT.settingsBtnW, LAYOUT.settingsBtnH, {
+      fill: colorOf(hover ? PALETTE[3] : PALETTE[1]),
+      fillAlpha: hover ? 1 : 0.9,
+      border: colorOf(hover ? PALETTE[9] : PALETTE[3]),
+      accent: colorOf(hover ? PALETTE[10] : PALETTE[8]),
+      accentAlpha: hover ? 0.8 : 0.4,
     });
   }
 

@@ -31,3 +31,5 @@ Status: brainstorming selesai; desain disetujui 2026-12-21. Spec: docs/superpowe
 
 
 23. **Cerita dipasang (mode 1: semua di dalam game + PPT)** — sinopsis emas di layar judul ("JANTUNG HUTAN MEMANGGIL DENGAN CAHAYA."); kartu pembuka `Intro` sebelum level 1 (3 baris, teks diketik, ENTER/SPASI/klik menyelesaikan lalu lanjut, ESC lewati, sekali per sesi); layar penutup level 3 jadi adegan penyelamatan "ANAK ITU PULANG" — ilustrasi pohon Jantung Hutan dengan bukaan akar, anak desa di dalamnya, penjelajah menyinari dengan lentera, tiga baris epilog, total skor, tombol TITLE.
+
+24. **Pengaturan volume suara** — Halaman `Settings` (scene overlay) dibuka dari layar judul (tombol "SETELAN [S]" kanan bawah atau tombol S) dan dari menu jeda (opsi kedua SETELAN). Dua baris: MUSIK dan EFEK SUARA, masing-masing 10 langkah (0 = bisu, default 10/10). Keyboard: ATAS/BAWAH pilih baris, KIRI/KANAN atur, ESC/ENTER kembali. Sentuh/klik: klik baris + segmen bar atau tombol KEMBALI. Perubahan langsung berlaku (musik lewat fade, SFX seketika) dan tersimpan di localStorage `hutan-lumina.volume.v1`; gain SFX dan BGM dipakai bersama semua scene.

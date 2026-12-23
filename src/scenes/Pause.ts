@@ -7,21 +7,21 @@ import { InputMap, keyboardSource } from '../systems/InputMap';
 import { addBitmapText, addShadowText } from '../ui/bitmapText';
 import { addFireflies, addVignette, drawPanel, ensureFxTextures } from '../ui/fx';
 
-const OPTIONS = ['LANJUT', 'ULANG LEVEL', 'TITLE'] as const;
+const OPTIONS = ['LANJUT', 'SETELAN', 'ULANG LEVEL', 'TITLE'] as const;
 const INPUT_GRACE_MS = 180;
 
 const LAYOUT = {
-  panelY: 134,
+  panelY: 136,
   panelW: 272,
-  panelH: 200,
-  titleY: 52,
+  panelH: 204,
+  titleY: 46,
   titleSize: 24,
-  optionY: 112,
-  optionGap: 32,
+  optionY: 100,
+  optionGap: 26,
   optionW: 172,
-  optionH: 24,
+  optionH: 22,
   optionSize: 8,
-  hintY: 208,
+  hintY: 203,
   hintSize: 8,
 } as const;
 
@@ -149,6 +149,11 @@ export class Pause extends Phaser.Scene {
       this.inputMap.reset();
     });
 
+    // Kembali dari halaman SETELAN: beri jeda singkat agar tombol yang menutup
+    // halaman pengaturan tidak langsung memilih opsi di menu jeda.
+    this.events.off(Phaser.Scenes.Events.RESUME, this.handleResume, this);
+    this.events.on(Phaser.Scenes.Events.RESUME, this.handleResume, this);
+
     // Musik direndam saat jeda, lalu kembali normal begitu permainan lanjut.
     this.audio.setMusicDuck(0.35);
 
@@ -202,8 +207,19 @@ export class Pause extends Phaser.Scene {
   private activate(index: number): void {
     this.audio.play('ui_confirm');
     if (index === 0) this.resumeGame();
-    else if (index === 1) this.restartLevel();
+    else if (index === 1) this.openSettings();
+    else if (index === 2) this.restartLevel();
     else this.toTitle();
+  }
+
+  private openSettings(): void {
+    this.scene.launch('Settings', { from: 'Pause' });
+    this.scene.pause();
+  }
+
+  private handleResume(): void {
+    this.openedAt = this.time.now;
+    this.setDebug();
   }
 
   private resumeGame(): void {
@@ -233,6 +249,8 @@ export class Pause extends Phaser.Scene {
       music: this.audio.musicDirector.playing,
       musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
       musicDuck: this.audio.musicDirector.duck,
+      musicGain: Math.round(this.audio.musicDirector.gain * 1000) / 1000,
+      sfxGain: Math.round(this.audio.sfxGain * 1000) / 1000,
     }));
   }
 }
