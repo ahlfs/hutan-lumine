@@ -148,13 +148,13 @@ test('sentuh/klik: tombol SETELAN di judul, segmen bar, dan tombol KEMBALI', asy
   await page.waitForTimeout(260);
 
   // Klik label baris EFEK SUARA → pilih baris tanpa mengubah nilai.
-  await viewClick(page, 150, 138);
+  await viewClick(page, 150, 140);
   const rowSel = await state(page);
   expect(rowSel.selectedRow).toBe(1);
   expect(rowSel.prefs).toEqual({ music: 10, sfx: 10 });
 
-  // Klik segmen ketiga bar SFX (x = 212 + 2*13 + 5) → langkah 3.
-  await viewClick(page, 243, 138);
+  // Klik segmen ketiga bar SFX (x = 206 + 2*12 + 5) → langkah 3.
+  await viewClick(page, 235, 140);
   const picked = await state(page);
   expect(picked.prefs).toEqual({ music: 10, sfx: 3 });
   expect(picked.sfxGain).toBeCloseTo(0.3, 2);

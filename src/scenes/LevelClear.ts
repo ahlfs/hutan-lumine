@@ -11,34 +11,41 @@ import { STORY } from '../story';
 import { addBitmapText, addShadowText } from '../ui/bitmapText';
 import { addFireflies, addHalo, addLanternGlyph, addShade, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
 import { addRescueIllustration } from '../ui/rescueIllustration';
+import { addStatRow } from '../ui/statRow';
+
+/** Padding dalam panel: 14 px di atas-bawah, 26 px di kiri-kanan. */
+const PAD_X = 26;
 
 const LAYOUT = {
-  panelY: 132,
-  panelW: 300,
+  panelTop: 30,
   panelH: 200,
-  titleY: 44,
+  panelW: 312,
+  titleY: 48,
   titleSize: 24,
-  lineY: 86,
-  lineGap: 18,
-  hintY: 176,
-  buttonY: 204,
-  buttonW: 120,
+  nameY: 84,
+  dividerY: 96,
+  rowsY: 106,
+  rowPitch: 18,
+  hintY: 168,
+  buttonY: 200,
+  buttonW: 112,
   buttonH: 24,
-  buttonGap: 70,
+  buttonGap: 74,
+  markerGap: 14,
 } as const;
 
 const FINALE = {
   titleY: 4,
   titleSize: 24,
   groundY: 152,
-  panelY: 191,
-  panelW: 432,
-  panelH: 64,
-  lineY: 162,
-  lineGap: 13,
-  scoreY: 204,
-  buttonY: 244,
-  buttonW: 120,
+  panelTop: 158,
+  panelH: 102,
+  panelW: 420,
+  lineY: 172,
+  lineGap: 12,
+  scoreY: 212,
+  buttonY: 236,
+  buttonW: 112,
   buttonH: 24,
 } as const;
 
@@ -157,8 +164,9 @@ export class LevelClear extends Phaser.Scene {
 
   /** Layar level selesai biasa (level 1 & 2): rincian skor + tombol lanjut. */
   private buildClearPanel(): void {
+    const cy = LAYOUT.panelTop + LAYOUT.panelH / 2;
     const panel = this.add.graphics().setDepth(10);
-    drawPanel(panel, VIEW.w / 2, LAYOUT.panelY, LAYOUT.panelW, LAYOUT.panelH, {
+    drawPanel(panel, VIEW.w / 2, cy, LAYOUT.panelW, LAYOUT.panelH, {
       fill: colorOf(PALETTE[1]),
       fillAlpha: 0.88,
       border: colorOf(PALETTE[3]),
@@ -187,23 +195,42 @@ export class LevelClear extends Phaser.Scene {
     });
 
     const levelName = LEVELS[this.level - 1]?.name?.toUpperCase() ?? `LEVEL ${this.level}`;
-    const lines = [
-      `${this.level}. ${levelName}`,
-      `SKOR LEVEL   ${this.score}`,
-      `BONUS NYAWA  ${this.bonus}  (${this.lives} X 500)`,
-      `TOTAL        ${this.total}`,
+    const name = addShadowText(this, VIEW.w / 2, LAYOUT.nameY, `${this.level}. ${levelName}`, 8, {
+      origin: [0.5, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[9],
+      shadow: PALETTE[0],
+      depth: 12,
+    });
+    name.root.setAlpha(0);
+    this.tweens.add({ targets: name.root, alpha: 1, duration: 260, delay: 160 });
+
+    const half = LAYOUT.panelW / 2 - PAD_X;
+    const rule = this.add.graphics().setDepth(11);
+    rule.fillStyle(colorOf(PALETTE[3]), 0.75);
+    rule.fillRect(VIEW.w / 2 - half, LAYOUT.dividerY, half * 2, 1);
+    rule.setAlpha(0);
+    this.tweens.add({ targets: rule, alpha: 1, duration: 260, delay: 200 });
+
+    const rows: Array<[string, string, string]> = [
+      ['SKOR LEVEL', `${this.score}`, PALETTE[10]],
+      [`BONUS NYAWA (${this.lives} X 500)`, `${this.bonus}`, PALETTE[10]],
+      ['TOTAL', `${this.total}`, PALETTE[15]],
     ];
-    lines.forEach((line, i) => {
-      const t = addShadowText(this, VIEW.w / 2, LAYOUT.lineY + i * LAYOUT.lineGap, line, 8, {
-        origin: [0.5, 0],
-        dx: 1,
-        dy: 1,
-        color: i === 3 ? PALETTE[15] : PALETTE[10],
-        shadow: PALETTE[0],
-        depth: 12,
+    rows.forEach(([label, value, color], i) => {
+      const row = addStatRow(this, {
+        centerX: VIEW.w / 2,
+        halfWidth: half,
+        y: LAYOUT.rowsY + i * LAYOUT.rowPitch,
+        label,
+        value,
+        valueColor: color,
       });
-      t.root.setAlpha(0);
-      this.tweens.add({ targets: t.root, alpha: 1, duration: 260, delay: 180 + i * 80 });
+      for (const obj of [row.label, row.value]) {
+        obj.setAlpha(0);
+        this.tweens.add({ targets: obj, alpha: 1, duration: 240, delay: 240 + i * 70 });
+      }
     });
 
     const fadeIn: Phaser.GameObjects.Container[] = [];
@@ -220,7 +247,7 @@ export class LevelClear extends Phaser.Scene {
       });
       fadeIn.push(hint.root);
     } else {
-      const note = addShadowText(this, VIEW.w / 2, LAYOUT.lineY + lines.length * LAYOUT.lineGap + 6, 'SEMUA LEVEL SELESAI', 8, {
+      const note = addShadowText(this, VIEW.w / 2, LAYOUT.hintY, 'SEMUA LEVEL SELESAI', 8, {
         origin: [0.5, 0],
         dx: 1,
         dy: 1,
@@ -236,7 +263,7 @@ export class LevelClear extends Phaser.Scene {
 
     for (const obj of fadeIn) {
       obj.setAlpha(0);
-      this.tweens.add({ targets: obj, alpha: 1, duration: 280, delay: 420 });
+      this.tweens.add({ targets: obj, alpha: 1, duration: 280, delay: 460 });
     }
   }
 
@@ -248,8 +275,9 @@ export class LevelClear extends Phaser.Scene {
   private buildFinale(): void {
     addRescueIllustration(this, { x: VIEW.w / 2, groundY: FINALE.groundY });
 
+    const cy = FINALE.panelTop + FINALE.panelH / 2;
     const panel = this.add.graphics().setDepth(10);
-    drawPanel(panel, VIEW.w / 2, FINALE.panelY, FINALE.panelW, FINALE.panelH, {
+    drawPanel(panel, VIEW.w / 2, cy, FINALE.panelW, FINALE.panelH, {
       fill: colorOf(PALETTE[1]),
       fillAlpha: 0.9,
       border: colorOf(PALETTE[3]),
@@ -282,7 +310,7 @@ export class LevelClear extends Phaser.Scene {
         origin: [0.5, 0],
         dx: 1,
         dy: 1,
-        color: i === 2 ? PALETTE[14] : PALETTE[10],
+        color: PALETTE[10],
         shadow: PALETTE[0],
         depth: 12,
       });
@@ -309,7 +337,7 @@ export class LevelClear extends Phaser.Scene {
   }
 
   private buildMarker(y: number): void {
-    this.marker = addBitmapText(this, VIEW.w / 2 - LAYOUT.buttonW / 2 - 14, y, '>', 8)
+    this.marker = addBitmapText(this, VIEW.w / 2, y, '>', 8)
       .setOrigin(0.5, 0.5)
       .setTint(colorOf(PALETTE[14]))
       .setDepth(12);
@@ -447,9 +475,11 @@ export class LevelClear extends Phaser.Scene {
   }
 
   private refresh(): void {
+    const buttonW = this.finale ? FINALE.buttonW : LAYOUT.buttonW;
+    const buttonH = this.finale ? FINALE.buttonH : LAYOUT.buttonH;
     for (let i = 0; i < this.optionBgs.length; i++) {
       const sel = this.hasNext ? i === this.selected : true;
-      drawPanel(this.optionBgs[i], 0, 0, LAYOUT.buttonW, LAYOUT.buttonH, {
+      drawPanel(this.optionBgs[i], 0, 0, buttonW, buttonH, {
         fill: colorOf(sel ? PALETTE[2] : PALETTE[1]),
         fillAlpha: sel ? 0.96 : 0.82,
         border: colorOf(sel ? PALETTE[8] : PALETTE[3]),
@@ -459,12 +489,9 @@ export class LevelClear extends Phaser.Scene {
       });
       this.optionTexts[i]?.setTint(colorOf(sel ? PALETTE[15] : PALETTE[10]));
     }
-    const markerOffset = this.hasNext && this.selected === 1 ? LAYOUT.buttonGap : -LAYOUT.buttonGap;
-    this.marker.setX(
-      this.hasNext
-        ? VIEW.w / 2 + markerOffset - LAYOUT.buttonW / 2 - 14
-        : VIEW.w / 2 - LAYOUT.buttonW / 2 - 14,
-    );
+    const markerOffset = this.hasNext && this.selected === 1 ? LAYOUT.buttonGap : 0;
+    const markerY = this.finale ? FINALE.buttonY : LAYOUT.buttonY;
+    this.marker.setPosition(VIEW.w / 2 + markerOffset - buttonW / 2 - LAYOUT.markerGap, markerY);
   }
 
   private nextLevel(): void {

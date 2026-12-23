@@ -13,15 +13,15 @@ const INPUT_GRACE_MS = 180;
 const LAYOUT = {
   panelY: 136,
   panelW: 272,
-  panelH: 204,
-  titleY: 46,
+  panelH: 198,
+  titleY: 55,
   titleSize: 24,
-  optionY: 100,
+  optionY: 106,
   optionGap: 26,
   optionW: 172,
   optionH: 22,
   optionSize: 8,
-  hintY: 203,
+  hintY: 209,
   hintSize: 8,
 } as const;
 
@@ -135,7 +135,7 @@ export class Pause extends Phaser.Scene {
       shadow: PALETTE[0],
       depth: 12,
     });
-    addShadowText(this, VIEW.w / 2, LAYOUT.hintY + 11, 'ESC: LANJUT', LAYOUT.hintSize, {
+    addShadowText(this, VIEW.w / 2, LAYOUT.hintY + 11, 'ESC: LANJUT MAIN', LAYOUT.hintSize, {
       origin: [0.5, 0],
       dx: 1,
       dy: 1,

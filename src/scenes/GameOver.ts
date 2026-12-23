@@ -7,21 +7,23 @@ import { bestScore, saveScore } from '../systems/records';
 import { addShadowText } from '../ui/bitmapText';
 import { addDefeatIllustration } from '../ui/defeatIllustration';
 import { addFireflies, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
+import { addStatRow } from '../ui/statRow';
 
 const LAYOUT = {
   groundY: 95,
-  panelY: 181,
-  panelW: 316,
-  panelH: 152,
-  titleY: 110,
+  panelTop: 100,
+  panelH: 156,
+  panelW: 300,
+  padX: 26,
+  titleY: 118,
   titleSize: 24,
-  scoreY: 142,
-  bestY: 158,
-  hintY: 178,
-  buttonY: 216,
-  buttonW: 116,
+  rowsY: 158,
+  rowPitch: 18,
+  hintY: 234,
+  buttonY: 212,
+  buttonW: 112,
   buttonH: 24,
-  buttonGap: 70,
+  buttonGap: 74,
   buttonSize: 8,
 } as const;
 
@@ -76,7 +78,7 @@ export class GameOver extends Phaser.Scene {
     addVignette(this, 4);
 
     const panel = this.add.graphics().setDepth(10);
-    drawPanel(panel, VIEW.w / 2, LAYOUT.panelY, LAYOUT.panelW, LAYOUT.panelH, {
+    drawPanel(panel, VIEW.w / 2, LAYOUT.panelTop + LAYOUT.panelH / 2, LAYOUT.panelW, LAYOUT.panelH, {
       fill: colorOf(PALETTE[1]),
       fillAlpha: 0.92,
       border: colorOf(PALETTE[11]),
@@ -105,27 +107,29 @@ export class GameOver extends Phaser.Scene {
       ease: 'Back.easeOut',
     });
 
-    const scoreLine = addShadowText(this, VIEW.w / 2, LAYOUT.scoreY, `SKOR ${this.score}`, 8, {
-      origin: [0.5, 0],
-      dx: 1,
-      dy: 1,
-      color: PALETTE[15],
-      shadow: PALETTE[0],
-      depth: 12,
+    const half = LAYOUT.panelW / 2 - LAYOUT.padX;
+    const scoreRow = addStatRow(this, {
+      centerX: VIEW.w / 2,
+      halfWidth: half,
+      y: LAYOUT.rowsY,
+      label: 'SKOR',
+      value: String(this.score),
+      valueColor: PALETTE[15],
     });
-    this.bestText = addShadowText(
-      this,
-      VIEW.w / 2,
-      LAYOUT.bestY,
-      `REKOR TERBAIK ${this.bestBefore}`,
-      8,
-      { origin: [0.5, 0], dx: 1, dy: 1, color: PALETTE[9], shadow: PALETTE[0], depth: 12 },
-    ).text;
+    const bestRow = addStatRow(this, {
+      centerX: VIEW.w / 2,
+      halfWidth: half,
+      y: LAYOUT.rowsY + LAYOUT.rowPitch,
+      label: 'REKOR TERBAIK',
+      value: String(this.bestBefore),
+      valueColor: PALETTE[9],
+    });
+    this.bestText = bestRow.valueText;
     const hint = addShadowText(
       this,
       VIEW.w / 2,
       LAYOUT.hintY,
-      'ENTER: ULANG LEVEL - ESC: TITLE',
+      'ENTER: ULANG LEVEL  -  ESC: TITLE',
       8,
       {
         origin: [0.5, 0],
@@ -140,7 +144,7 @@ export class GameOver extends Phaser.Scene {
     const btnA = this.buildButton(VIEW.w / 2 - LAYOUT.buttonGap, 'ULANG LEVEL', () => this.retry());
     const btnB = this.buildButton(VIEW.w / 2 + LAYOUT.buttonGap, 'TITLE', () => this.toTitle());
 
-    [scoreLine.root, this.bestText, hint.root, btnA, btnB].forEach((obj, i) => {
+    [scoreRow.label, scoreRow.value, bestRow.label, bestRow.value, btnA, btnB, hint.root].forEach((obj, i) => {
       obj.setAlpha(0);
       this.tweens.add({ targets: obj, alpha: 1, duration: 260, delay: 340 + i * 70 });
     });
@@ -258,7 +262,7 @@ export class GameOver extends Phaser.Scene {
     if (!this.storage || this.score <= 0) return;
     saveScore(this.storage, String(this.level), 'ANON', this.score);
     const best = bestScore(this.storage, String(this.level));
-    this.bestText.setText(`REKOR TERBAIK ${best}`);
+    this.bestText.setText(String(best));
   }
 
   private retry(): void {

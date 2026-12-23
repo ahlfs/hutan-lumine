@@ -747,33 +747,42 @@ def gen_heart() -> tuple[Canvas, dict]:
 def draw_child(wave: bool) -> Canvas:
     c = Canvas(24, 32)
 
-    # ---- kaki + sandal (baris paling bawah = 30)
-    c.rect(9, 25, 2, 4, CREAM)
-    c.rect(13, 25, 2, 4, CREAM)
-    c.vline(10, 25, 28, GOLD)
-    c.vline(14, 25, 28, GOLD)
-    for sx in (8, 13):
-        c.rect(sx, 28, 4, 3, PINE)
-        c.px(sx, 28, LEAF)
-        c.px(sx + 1, 28, LEAF)
-        c.hline(sx, sx + 3, 30, FOREST)
+    # ---- kaki: celana daun sampai mata kaki, sandal emas (baris paling bawah = 30)
+    # pinggang celana tepat di bawah tunik
+    c.rect(8, 25, 8, 2, LEAF)
+    c.vline(8, 25, 26, LIME)
+    c.vline(15, 25, 26, PINE)
+    c.px(12, 26, PINE)
+    # dua pipa celana dengan celah di tengah
+    c.rect(8, 27, 3, 2, LEAF)
+    c.rect(13, 27, 3, 2, LEAF)
+    c.vline(8, 27, 28, LIME)
+    c.vline(10, 27, 28, PINE)
+    c.vline(13, 27, 28, LIME)
+    c.vline(15, 27, 28, PINE)
+    # sandal emas: tali di baris 29, sol plum menjorok ke depan di baris 30
+    c.rect(7, 29, 4, 1, GOLD)
+    c.px(7, 29, CREAM)
+    c.px(8, 29, CREAM)
+    c.hline(6, 10, 30, PLUM)
+    c.rect(12, 29, 4, 1, GOLD)
+    c.px(12, 29, CREAM)
+    c.px(13, 29, CREAM)
+    c.hline(12, 16, 30, PLUM)
 
     # ---- tunik: trapesium dengan tepi bergerigi halus
     body = c.poly_mask([
         (8.4, 16.6), (15.6, 16.6),
-        (17.4, 26.2), (15.6, 26.6), (13.4, 26.0),
-        (12.0, 26.8), (10.6, 26.0), (8.4, 26.6), (6.6, 26.2),
+        (17.2, 23.6), (15.6, 24.0), (13.4, 23.4),
+        (12.0, 24.2), (10.6, 23.4), (8.4, 24.0), (6.8, 23.6),
     ])
     c.paint(body, CREAM)
     c.rim(body, lit=MIST, shade=GOLD, lit_dir=(-1, -1), offset=1.4)
-    # sabuk emas + simpul
+    # sabuk emas + simpul, duduk di pinggang tepat di atas hem
     c.hline(8, 16, 21, GOLD)
     c.hline(9, 15, 22, GOLD)
     c.px(12, 21, PINK)
     c.px(12, 22, PINK)
-    # lipatan kain
-    c.vline(15, 23, 25, GOLD)
-    c.vline(10, 23, 25, GOLD)
 
     # ---- lengan
     if wave:

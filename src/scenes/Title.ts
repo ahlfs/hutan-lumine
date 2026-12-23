@@ -34,17 +34,17 @@ const LAYOUT = {
   infoOffsetY: 1,
   nameSize: 8,
   infoSize: 8,
-  buttonY: 206,
+  buttonY: 205,
   buttonW: 120,
   buttonH: 24,
   buttonTextSize: 8,
   hintY: 228,
   hintSize: 8,
-  creditY: 242,
-  creditLineGap: 11,
+  creditX: 14,
+  creditY: 246,
   creditSize: 8,
   settingsBtnX: 420,
-  settingsBtnY: 244,
+  settingsBtnY: 246,
   settingsBtnW: 96,
   settingsBtnH: 18,
   settingsBtnSize: 8,
@@ -477,21 +477,16 @@ export class Title extends Phaser.Scene {
   }
 
   private buildFooter(): void {
-    const lines = [
-      'VISUAL: PROGRAMATIK + GOOGLE FLOW',
-      'AUDIO: SINTESIS LOKAL',
-    ];
     this.footerRoot = this.add.container(0, 0).setDepth(19);
-    lines.forEach((line, i) => {
-      const t = addShadowText(this, VIEW.w / 2, LAYOUT.creditY + i * LAYOUT.creditLineGap, line, LAYOUT.creditSize, {
-        origin: [0.5, 0],
-        dx: 1,
-        dy: 1,
-        color: PALETTE[6],
-        shadow: PALETTE[0],
-      });
-      this.footerRoot.add(t.root);
+    // Satu baris kredit di sudut kiri bawah, sejajar dengan tombol setelan di kanan.
+    const credit = addShadowText(this, LAYOUT.creditX, LAYOUT.creditY, 'VISUAL DAN AUDIO DIBUAT DENGAN KODE', LAYOUT.creditSize, {
+      origin: [0, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[7],
+      shadow: PALETTE[0],
     });
+    this.footerRoot.add(credit.root);
 
     // Tombol pengaturan: sudut kanan bawah, bisa diklik/disentuh atau tombol S.
     this.settingsBg = this.add.graphics();

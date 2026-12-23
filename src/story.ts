@@ -7,24 +7,27 @@
  * 5x7 (advance 6 px per huruf pada ukuran 8).
  */
 export const STORY = {
-  synopsis: 'JANTUNG HUTAN MEMANGGIL DENGAN CAHAYA.',
+  synopsis: 'JANTUNG HUTAN MEMANGGIL ANAK DESA DENGAN CAHAYA.',
   introTitle: 'HUTAN LUMINA',
   intro: [
     'SEORANG ANAK DESA TAK PULANG DARI HUTAN LUMINA.',
-    'JANTUNG HUTAN MEMANGGILNYA DENGAN CAHAYA, LALU MENYIMPANNYA DI AKAR.',
-    'SEORANG PENJELAJAH TURUN MEMBAWA LENTERA WARISAN.',
+    'JANTUNG HUTAN MEMANGGILNYA DENGAN CAHAYA.',
+    'AKARNYA MENAHANNYA. SEORANG PENJELAJAH TURUN DENGAN LENTERA.',
   ],
   endingTitle: 'ANAK ITU PULANG',
   ending: [
-    'PENJAGANYA TUMBANG. AKAR ITU TERBUKA - SEORANG ANAK DI DALAMNYA.',
-    'LENTERANYA TIDAK MEMBAKAR - HANYA MENYINARI, DAN AKAR ITU MELEPAS.',
-    'CAHAYA YANG MEMIKAT BELUM TENTU PERTOLONGAN.',
+    'PENJAGA BONEKA ITU TUMBANG, DAN AKAR POHON TERBUKA.',
+    'ANAK ITU BERDIRI DI DALAMNYA, PENJELAJAH MENYINARI AKARNYA.',
+    'AKAR TERAKHIR MELEPAS, DAN ANAK ITU BERJALAN PULANG.',
   ],
-  introHint: 'ENTER: LANJUT   -   ESC: LEWATI',
+  introHint: 'ENTER: LANJUT  -  ESC: LEWATI',
 } as const;
 
-/** Lebar maksimum satu baris teks pada ukuran 8 (advance 6 px per huruf). */
-export const STORY_MAX_LINE_CHARS = 68;
+/**
+ * Lebar maksimum satu baris teks pada ukuran 8 (advance 6 px per huruf).
+ * 60 huruf = 360 px, menyisakan 30 px di kiri-kanan panel 420 px.
+ */
+export const STORY_MAX_LINE_CHARS = 60;
 
 let introSeen = false;
 
