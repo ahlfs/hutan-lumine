@@ -60,9 +60,9 @@ export const level1: LevelData = {
     {"type":"enemy_moth","x":191,"y":21},
     {"type":"enemy_plant","x":199,"y":27},
     {"type":"enemy_plant","x":207,"y":27},
-    {"type":"lucky_box","x":32,"y":23},
-    {"type":"lucky_box","x":101,"y":22},
-    {"type":"lucky_box","x":174,"y":23},
+    {"type":"lucky_box","x":22,"y":25},
+    {"type":"lucky_box","x":106,"y":22},
+    {"type":"lucky_box","x":163,"y":24},
     {"type":"goal_portal","x":215,"y":27},
   ],
   darkZones: [

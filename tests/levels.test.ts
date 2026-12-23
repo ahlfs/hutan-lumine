@@ -175,6 +175,25 @@ describe('level konten', () => {
     }
   });
 
+  it('lucky box tidak menempel bibir jurang (menghadang lompatan)', () => {
+    for (const level of LEVELS) {
+      const tiles = parseLevel(level).tiles;
+      for (const e of level.entities) {
+        if (e.type !== 'lucky_box') continue;
+        // tanah harus ada (bukan jurang) 5 tile kiri sampai 6 tile kanan kotak;
+        // beda tinggi tanah maksimal 1 tile karena kotak diletakkan 2 tile di atas tanah.
+        for (let dx = -5; dx <= 6; dx++) {
+          const x = e.x + dx;
+          const ground =
+            tiles[e.y + 2]?.[x] === 'solid' ||
+            tiles[e.y + 3]?.[x] === 'solid' ||
+            tiles[e.y + 4]?.[x] === 'solid';
+          expect(ground).toBe(true);
+        }
+      }
+    }
+  });
+
   it('kepala pemain terjangkau untuk menyundul lucky box (tidak lebih tinggi dari lompatan)', () => {
     // Lompatan: v²/2g = 235²/(2·620) ≈ 44.5 px. Sisi bawah kotak = 2 tile (32 px) di atas tanah,
     // kepala berdiri 26 px -> perlu naik 6 px saja.

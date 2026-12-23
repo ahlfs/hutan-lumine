@@ -75,8 +75,8 @@ export const level2: LevelData = {
     {"type":"enemy_plant","x":238,"y":32},
     {"type":"lucky_box","x":34,"y":27},
     {"type":"lucky_box","x":112,"y":30},
-    {"type":"lucky_box","x":195,"y":30},
-    {"type":"lucky_box","x":249,"y":30},
+    {"type":"lucky_box","x":149,"y":30},
+    {"type":"lucky_box","x":136,"y":30},
     {"type":"goal_portal","x":255,"y":32},
   ],
   darkZones: [

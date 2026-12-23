@@ -134,6 +134,8 @@ function makePlacer(top, avoid = new Set(), blocked = new Map()) {
     /**
      * Kolom untuk lucky box mengambang: tanah flat ≥ 2 kolom dan ruang kosong
      * 3 tile di atas kepala (tidak ada batu gua) supaya pemain bisa melompat menyundulnya.
+     * Wajib jauh dari bibir jurang (tanah solid ≥ 5 kolom di kiri dan kanan): kotak yang
+     * menempel jurang menghadang busur lompatan saat pemain menyeberang.
      */
     boxSpot(targetX, gap = 8, from = 6, to = W - 6, spans = []) {
       let best = null;
@@ -142,6 +144,16 @@ function makePlacer(top, avoid = new Set(), blocked = new Map()) {
         const t = top[x];
         if (t === null || top[x + 1] !== t) continue;
         let ok = true;
+        // lahan untuk mendarat di kiri dan kanan kotak: tidak ada jurang dalam 5 tile
+        // ke kiri / 6 tile ke kanan (lompatan menyeberang jurang mendarat di 4-5 tile),
+        // tinggi tanah paling berbeda 1 tile (tangga 2 tile menghadang busur lompatan).
+        for (let i = -5; i <= 6 && ok; i++) {
+          const g = top[x + i];
+          if (g === null || Math.abs(g - t) > 1) ok = false;
+        }
+        if (!ok) continue;
+        // jangan menaruh kotak di dekat portal akhir / arena boss
+        if (x > W - 14) continue;
         for (let i = 0; i < 2 && ok; i++) {
           if (avoid.has(x + i - 1) || avoid.has(x + i + 1)) ok = false;
           if (top[x + i] === null) ok = false;
@@ -307,7 +319,7 @@ function buildLevel1() {
   }
   // 3 lucky box mengambang 2 tile di atas tanah.
   for (const tx of [34, 96, 168]) {
-    const x = place.boxSpot(tx, 6, 6, spec.width - 6, noCave);
+    const x = place.boxSpot(tx, 4, 6, spec.width - 6, noCave);
     entities.push({ type: 'lucky_box', x, y: top[x] - 3 });
   }
   const px = spec.width - 5;
