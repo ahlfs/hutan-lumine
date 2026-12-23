@@ -104,6 +104,11 @@ export class Player {
     // `reset` menaruh badan di pojok kiri-atas frame tanpa offset; samakan langsung
     // dengan preUpdate frame berikutnya supaya badan sudah di posisi benar saat itu juga.
     body.updateFromGameObject();
+    // postUpdate Arcade menggeser sprite sebesar (position - prevFrame). Prev/prevFrame
+    // dari `reset` masih tanpa offset, jadi kalau tidak ikut disamakan sprite tergeser
+    // (+offset) dan badan tertanam ke tanah tanpa pernah terdeteksi menembus permukaan.
+    body.prev.copy(body.position);
+    body.prevFrame.copy(body.position);
     this.motion = createMotion();
     this.dying = false;
     this.sprite.setVelocity(0, 0);

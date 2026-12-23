@@ -18,7 +18,7 @@ declare global {
       checkpointLabels?: () => Array<{ text: string; x: number; y: number; alpha: number; visible: boolean }>;
       probe?: () => {
         sprite: { x: number; y: number };
-        body: { x: number; y: number; w: number; h: number; blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
+        body: { x: number; y: number; w: number; h: number; bottom: number; blocked: { up: boolean; down: boolean; left: boolean; right: boolean } };
       };
       scene?: { registry: { get: (key: string) => any } };
       player?: { sprite?: { frame?: { name?: string } } };
@@ -206,6 +206,73 @@ test('jatuh ke jurang mengurangi nyawa lalu respawn di titik awal', async ({ pag
   const after = await state(page);
   expect(after.lives).toBe(2);
   expect(after.player.x).toBeLessThan(120);
+});
+
+test('respawn tidak menenggelamkan pemain ke tanah (spawn dan checkpoint)', async ({ page }) => {
+  await openGame(page, 1);
+  await page.waitForTimeout(300);
+
+  const sinkAt = () =>
+    page.evaluate(() => {
+      const p = window.__hutan!.probe!();
+      const t = window.__hutan!.terrain!();
+      const col = Math.floor(p.sprite.x / 16);
+      const gt = t.top[col];
+      return {
+        spriteX: p.sprite.x,
+        bottom: p.body.bottom,
+        groundTop: gt === null ? null : (gt as number) * 16,
+        blockedDown: p.body.blocked.down,
+      };
+    });
+
+  /** Kena slime sampai satu nyawa berkurang (mengulang karena kebal sesaat setelah respawn). */
+  const hitBySlime = async (): Promise<void> => {
+    const before = (await state(page)).lives;
+    for (let i = 0; i < 10; i++) {
+      const slime = (await page.evaluate(() => window.__hutan!.enemyPos!())).find((e) => e.kind === 'slime');
+      if (slime) await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime.x, slime.y]);
+      try {
+        await page.waitForFunction((l) => (window.__hutan?.getState?.().lives ?? 99) < l, before, {
+          timeout: 600,
+        });
+        return;
+      } catch {
+        // kebal sesaat setelah respawn: coba lagi
+      }
+    }
+    throw new Error('pemain tidak pernah terkena slime');
+  };
+
+  // 1) Respawn di titik awal: badan harus duduk di permukaan, sprite tidak tergeser offset badan.
+  await hitBySlime();
+  await page.waitForFunction(() => window.__hutan?.getState?.().dead === false, null, { timeout: 4000 });
+  await page.waitForTimeout(400);
+  const atSpawn = await sinkAt();
+  expect(atSpawn.groundTop).not.toBeNull();
+  expect(Math.abs(atSpawn.spriteX - 56)).toBeLessThanOrEqual(2);
+  expect(atSpawn.bottom).toBeLessThanOrEqual(atSpawn.groundTop!);
+  expect(atSpawn.bottom).toBeGreaterThanOrEqual(atSpawn.groundTop! - 2);
+  expect(atSpawn.blockedDown).toBe(true);
+
+  // 2) Respawn di checkpoint (kolom 110, permukaan baris 25).
+  const cpX = 110 * 16 + 8;
+  await page.evaluate(([x]) => {
+    const t = window.__hutan!.terrain!();
+    window.__hutan!.teleport!(x, (t.top[110] as number) * 16 - 16);
+  }, [cpX]);
+  await page.waitForFunction(() => window.__hutan?.getState?.().hasCheckpoint === true, null, { timeout: 4000 });
+  await page.waitForTimeout(300);
+
+  await hitBySlime();
+  await page.waitForFunction(() => window.__hutan?.getState?.().dead === false, null, { timeout: 4000 });
+  await page.waitForTimeout(500);
+  const atCp = await sinkAt();
+  expect(atCp.groundTop).not.toBeNull();
+  expect(Math.abs(atCp.spriteX - cpX)).toBeLessThanOrEqual(2);
+  expect(atCp.bottom).toBeLessThanOrEqual(atCp.groundTop!);
+  expect(atCp.bottom).toBeGreaterThanOrEqual(atCp.groundTop! - 2);
+  expect(atCp.blockedDown).toBe(true);
 });
 
 test('lompat menempel tembok tidak tertahan plafon dan bisa naik ke atasnya', async ({ page }) => {
