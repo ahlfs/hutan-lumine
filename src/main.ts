@@ -9,6 +9,7 @@ import { HUD } from './scenes/HUD';
 import { Pause } from './scenes/Pause';
 import { GameOver } from './scenes/GameOver';
 import { LevelClear } from './scenes/LevelClear';
+import { Intro } from './scenes/Intro';
 
 export const GAME_CONFIG: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -33,7 +34,7 @@ export const GAME_CONFIG: Phaser.Types.Core.GameConfig = {
     },
   },
   input: { activePointers: 3 },
-  scene: [Boot, Preload, Title, Game, HUD, Pause, GameOver, LevelClear],
+  scene: [Boot, Preload, Title, Intro, Game, HUD, Pause, GameOver, LevelClear],
 };
 
 export const game = new Phaser.Game(GAME_CONFIG);

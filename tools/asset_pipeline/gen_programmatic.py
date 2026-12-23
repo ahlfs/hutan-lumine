@@ -739,6 +739,100 @@ def gen_heart() -> tuple[Canvas, dict]:
     return sheet, grid_frames(sheet.w, sheet.h, 16, 16, frames)
 
 
+# =========================================================================== ANAK DESA
+# 24x32, 2 frames (idle_0 tangan turun, idle_1 melambai). Anak desa yang
+# diselamatkan dari akar Jantung Hutan: rambut plum, wajah cream, tunik krem
+# bersabuk emas, sandal hijau tua. Dipakai di layar penutup level 3.
+
+def draw_child(wave: bool) -> Canvas:
+    c = Canvas(24, 32)
+
+    # ---- kaki + sandal (baris paling bawah = 30)
+    c.rect(9, 25, 2, 4, CREAM)
+    c.rect(13, 25, 2, 4, CREAM)
+    c.vline(10, 25, 28, GOLD)
+    c.vline(14, 25, 28, GOLD)
+    for sx in (8, 13):
+        c.rect(sx, 28, 4, 3, PINE)
+        c.px(sx, 28, LEAF)
+        c.px(sx + 1, 28, LEAF)
+        c.hline(sx, sx + 3, 30, FOREST)
+
+    # ---- tunik: trapesium dengan tepi bergerigi halus
+    body = c.poly_mask([
+        (8.4, 16.6), (15.6, 16.6),
+        (17.4, 26.2), (15.6, 26.6), (13.4, 26.0),
+        (12.0, 26.8), (10.6, 26.0), (8.4, 26.6), (6.6, 26.2),
+    ])
+    c.paint(body, CREAM)
+    c.rim(body, lit=MIST, shade=GOLD, lit_dir=(-1, -1), offset=1.4)
+    # sabuk emas + simpul
+    c.hline(8, 16, 21, GOLD)
+    c.hline(9, 15, 22, GOLD)
+    c.px(12, 21, PINK)
+    c.px(12, 22, PINK)
+    # lipatan kain
+    c.vline(15, 23, 25, GOLD)
+    c.vline(10, 23, 25, GOLD)
+
+    # ---- lengan
+    if wave:
+        # lengan kanan terangkat melambai: tiga balok bertingkat + tangan
+        c.rect(17, 16, 2, 3, CREAM)
+        c.rect(18, 13, 2, 3, CREAM)
+        c.vline(19, 16, 18, GOLD)
+        c.vline(19, 13, 14, GOLD)
+        c.rect(18, 10, 3, 3, CREAM)
+        c.px(19, 10, MIST)
+        c.px(20, 12, GOLD)
+    else:
+        _line(c, 8.2, 18.4, 6.4, 24.0, CREAM)
+        _line(c, 7.6, 18.4, 5.8, 24.0, GOLD)
+        c.rect(5, 24, 3, 3, CREAM)
+        c.px(5, 26, GOLD)
+    _line(c, 16.0, 18.4, 17.6, 24.2, CREAM)
+    _line(c, 15.6, 18.6, 17.2, 24.4, GOLD)
+    c.rect(17, 24, 3, 3, CREAM)
+    c.px(19, 26, GOLD)
+
+    # ---- kepala: rambut plum, wajah cream, poni bergerigi
+    hair = c.ellipse_mask(12.0, 8.8, 6.8, 5.8)
+    c.paint(hair, PLUM)
+    c.rim(hair, lit=MAGENTA, shade=INK, lit_dir=(-1, -1), offset=1.2)
+    face = c.ellipse_mask(12.0, 12.0, 5.0, 5.0)
+    c.paint(face, CREAM)
+    c.rim(face, lit=CREAM, shade=GOLD, lit_dir=(-1, -1), offset=1.2)
+    bangs = c.poly_mask([
+        (7.2, 7.6), (16.8, 7.6), (16.8, 10.0), (15.0, 8.8),
+        (13.2, 10.2), (11.4, 8.8), (9.6, 10.2), (7.2, 8.8),
+    ])
+    c.paint(bangs, PLUM)
+    c.paint(bangs & c.poly_mask([(7.2, 7.6), (10.0, 7.6), (9.6, 10.2), (7.2, 8.8)]), MAGENTA)
+
+    # mata, pipi, mulut
+    c.vline(9, 12, 13, INK)
+    c.vline(14, 12, 13, INK)
+    c.px(9, 12, MIST)
+    c.px(14, 12, MIST)
+    c.px(7, 14, PINK)
+    c.px(16, 14, PINK)
+    c.px(12, 15, GOLD)
+    c.px(11, 15, GOLD)
+    c.px(13, 15, GOLD)
+
+    c.outline(INK)
+    return c
+
+
+def gen_child() -> tuple[Canvas, dict]:
+    frames = ["idle_0", "idle_1"]
+    sheet = Canvas(32 * 2, 32)
+    for i, wave in enumerate((False, True)):
+        # sel 32x32, anak 24 px digambar di tengah (offset 4) agar origin 0.5 pas
+        sheet.blit(draw_child(wave), i * 32 + 4, 0)
+    return sheet, grid_frames(sheet.w, sheet.h, 32, 32, frames)
+
+
 # =========================================================================== SPORE PLANT
 # 24x24, 4 frames (idle_0, idle_1, shoot_0, shoot_1). Rooted ambush plant: leaf
 # collar on the ground, thick stem, magenta pod head with cyan throat that opens to
@@ -1521,6 +1615,7 @@ SPRITE_SPECS = {
     "portal": (32, 48, 4),
     "checkpoint": (16, 32, 2),
     "heart": (16, 16, 2),
+    "child": (32, 32, 2),
     "tiles": (16, 16, 10),
     "cave_wall": (32, 32, 1),
     "bg_far": (W_BG, H_BG, 1),
@@ -1540,6 +1635,7 @@ REQUIRED_FRAMES = {
     "portal": [f"loop_{i}" for i in range(4)],
     "checkpoint": ["off", "on"],
     "heart": ["full", "empty"],
+    "child": ["idle_0", "idle_1"],
     "tiles": ["ground_top", "ground_mid", "brick", "oneway", "reveal_solid", "reveal_silhouette",
               "thorn", "deco_1", "deco_2", "deco_3"],
     "cave_wall": ["cave_wall_0"],
@@ -1549,7 +1645,7 @@ REQUIRED_FRAMES = {
 }
 
 ATLAS_ORDER = ["hero", "slime", "moth", "plant", "luckybox", "spore", "boss", "portal", "checkpoint",
-               "heart", "tiles", "cave_wall", "bg_far", "bg_mid", "bg_near"]
+               "heart", "child", "tiles", "cave_wall", "bg_far", "bg_mid", "bg_near"]
 
 
 def build_all() -> dict:
@@ -1582,6 +1678,8 @@ def build_all() -> dict:
     add_sprite("checkpoint", sheet, frames)
     sheet, frames = gen_heart()
     add_sprite("heart", sheet, frames)
+    sheet, frames = gen_child()
+    add_sprite("child", sheet, frames)
 
     sheet, frames = gen_tiles()
     add_sprite("tiles", sheet, frames)

@@ -7,8 +7,10 @@ import { createAudioBus, type AudioBus } from '../systems/AudioBus';
 import { unlockNext, MAX_LEVELS } from '../systems/progress';
 import { saveScore } from '../systems/records';
 import { InputMap, keyboardSource } from '../systems/InputMap';
+import { STORY } from '../story';
 import { addBitmapText, addShadowText } from '../ui/bitmapText';
 import { addFireflies, addHalo, addLanternGlyph, addShade, addVignette, drawPanel, ensureFxTextures, FX } from '../ui/fx';
+import { addRescueIllustration } from '../ui/rescueIllustration';
 
 const LAYOUT = {
   panelY: 132,
@@ -23,6 +25,21 @@ const LAYOUT = {
   buttonW: 120,
   buttonH: 24,
   buttonGap: 70,
+} as const;
+
+const FINALE = {
+  titleY: 4,
+  titleSize: 24,
+  groundY: 152,
+  panelY: 191,
+  panelW: 432,
+  panelH: 64,
+  lineY: 162,
+  lineGap: 13,
+  scoreY: 204,
+  buttonY: 244,
+  buttonW: 120,
+  buttonH: 24,
 } as const;
 
 function safeStorage(): Storage | null {
@@ -50,6 +67,7 @@ export class LevelClear extends Phaser.Scene {
   private lives = 0;
   private unlocked = 1;
   private hasNext = false;
+  private finale = false;
   private selected = 0;
   private inputMap!: InputMap;
   private audio!: AudioBus;
@@ -72,6 +90,7 @@ export class LevelClear extends Phaser.Scene {
     this.total = typeof data?.total === 'number' ? data.total : this.score + this.bonus;
     this.lives = typeof data?.lives === 'number' ? data.lives : 0;
     this.hasNext = this.level < MAX_LEVELS && this.level < LEVELS.length;
+    this.finale = !this.hasNext && this.level >= LEVELS.length;
     this.selected = 0;
     this.optionBgs = [];
     this.optionTexts = [];
@@ -110,6 +129,34 @@ export class LevelClear extends Phaser.Scene {
         .setDepth(14);
     }
 
+    if (this.finale) this.buildFinale();
+    else this.buildClearPanel();
+
+    this.refresh();
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.inputMap.reset();
+    });
+    // Lagu tetap mengalun masuk ke layar hasil; tema hutan jadi latar yang lembut.
+    this.audio.bgm('bgm_forest');
+
+    exposeDebug(() => ({
+      sceneKey: 'LevelClear',
+      level: this.level,
+      score: this.score,
+      bonus: this.bonus,
+      total: this.total,
+      unlocked: this.unlocked,
+      hasNext: this.hasNext,
+      finale: this.finale,
+      endingLines: this.finale ? STORY.ending.length : 0,
+      music: this.audio.musicDirector.playing,
+      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
+    }));
+  }
+
+  /** Layar level selesai biasa (level 1 & 2): rincian skor + tombol lanjut. */
+  private buildClearPanel(): void {
     const panel = this.add.graphics().setDepth(10);
     drawPanel(panel, VIEW.w / 2, LAYOUT.panelY, LAYOUT.panelW, LAYOUT.panelH, {
       fill: colorOf(PALETTE[1]),
@@ -185,7 +232,84 @@ export class LevelClear extends Phaser.Scene {
       fadeIn.push(this.buildButton(VIEW.w / 2, 0, 'TITLE', () => this.toTitle()));
     }
 
-    this.marker = addBitmapText(this, VIEW.w / 2 - LAYOUT.buttonW / 2 - 14, LAYOUT.buttonY, '>', 8)
+    this.buildMarker(LAYOUT.buttonY);
+
+    for (const obj of fadeIn) {
+      obj.setAlpha(0);
+      this.tweens.add({ targets: obj, alpha: 1, duration: 280, delay: 420 });
+    }
+  }
+
+  /**
+   * Layar penutup level 3: ilustrasi penyelamatan (bukaan akar Jantung Hutan,
+   * anak desa di dalamnya, penjelajah menyinari dengan lentera) dan epilog
+   * cerita, lalu total skor dan tombol kembali ke judul.
+   */
+  private buildFinale(): void {
+    addRescueIllustration(this, { x: VIEW.w / 2, groundY: FINALE.groundY });
+
+    const panel = this.add.graphics().setDepth(10);
+    drawPanel(panel, VIEW.w / 2, FINALE.panelY, FINALE.panelW, FINALE.panelH, {
+      fill: colorOf(PALETTE[1]),
+      fillAlpha: 0.9,
+      border: colorOf(PALETTE[3]),
+      accent: colorOf(PALETTE[14]),
+      accentAlpha: 0.7,
+    });
+    panel.setAlpha(0);
+    this.tweens.add({ targets: panel, alpha: 1, duration: 320, delay: 120 });
+
+    const title = addShadowText(this, VIEW.w / 2, FINALE.titleY, STORY.endingTitle, FINALE.titleSize, {
+      origin: [0.5, 0],
+      dx: 2,
+      dy: 2,
+      color: PALETTE[10],
+      shadow: PALETTE[0],
+      depth: 12,
+    });
+    title.root.setAlpha(0);
+    title.root.y -= 10;
+    this.tweens.add({
+      targets: title.root,
+      alpha: 1,
+      y: FINALE.titleY,
+      duration: 480,
+      ease: 'Back.easeOut',
+    });
+
+    STORY.ending.forEach((line, i) => {
+      const t = addShadowText(this, VIEW.w / 2, FINALE.lineY + i * FINALE.lineGap, line, 8, {
+        origin: [0.5, 0],
+        dx: 1,
+        dy: 1,
+        color: i === 2 ? PALETTE[14] : PALETTE[10],
+        shadow: PALETTE[0],
+        depth: 12,
+      });
+      t.root.setAlpha(0);
+      this.tweens.add({ targets: t.root, alpha: 1, duration: 320, delay: 520 + i * 260 });
+    });
+
+    const scoreLine = addShadowText(this, VIEW.w / 2, FINALE.scoreY, `TOTAL SKOR  ${this.total}`, 8, {
+      origin: [0.5, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[15],
+      shadow: PALETTE[0],
+      depth: 12,
+    });
+    scoreLine.root.setAlpha(0);
+    this.tweens.add({ targets: scoreLine.root, alpha: 1, duration: 320, delay: 1320 });
+
+    const button = this.buildButton(VIEW.w / 2, 0, 'TITLE', () => this.toTitle(), FINALE.buttonY);
+    button.setAlpha(0);
+    this.tweens.add({ targets: button, alpha: 1, duration: 280, delay: 1500 });
+
+    this.buildMarker(FINALE.buttonY);
+  }
+
+  private buildMarker(y: number): void {
+    this.marker = addBitmapText(this, VIEW.w / 2 - LAYOUT.buttonW / 2 - 14, y, '>', 8)
       .setOrigin(0.5, 0.5)
       .setTint(colorOf(PALETTE[14]))
       .setDepth(12);
@@ -197,31 +321,6 @@ export class LevelClear extends Phaser.Scene {
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
-
-    for (const obj of fadeIn) {
-      obj.setAlpha(0);
-      this.tweens.add({ targets: obj, alpha: 1, duration: 280, delay: 420 });
-    }
-
-    this.refresh();
-
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.inputMap.reset();
-    });
-    // Lagu tetap mengalun masuk ke layar hasil; tema hutan jadi latar yang lembut.
-    this.audio.bgm('bgm_forest');
-
-    exposeDebug(() => ({
-      sceneKey: 'LevelClear',
-      level: this.level,
-      score: this.score,
-      bonus: this.bonus,
-      total: this.total,
-      unlocked: this.unlocked,
-      hasNext: this.hasNext,
-      music: this.audio.musicDirector.playing,
-      musicVolume: Math.round(this.audio.musicDirector.activeVolume * 1000) / 1000,
-    }));
   }
 
   update(_time: number, delta: number): void {
@@ -315,8 +414,14 @@ export class LevelClear extends Phaser.Scene {
     });
   }
 
-  private buildButton(x: number, index: number, label: string, onClick: () => void): Phaser.GameObjects.Container {
-    const root = this.add.container(x, LAYOUT.buttonY).setDepth(12);
+  private buildButton(
+    x: number,
+    index: number,
+    label: string,
+    onClick: () => void,
+    y: number = LAYOUT.buttonY,
+  ): Phaser.GameObjects.Container {
+    const root = this.add.container(x, y).setDepth(12);
     const bg = this.add.graphics();
     const txt = addShadowText(this, 0, 0, label, 8, {
       origin: [0.5, 0.5],

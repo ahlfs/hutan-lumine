@@ -57,6 +57,7 @@ export const ANIM_DEFS: readonly AnimDef[] = [
   { key: 'portal_loop', texture: 'portal', frames: ['loop_0', 'loop_1', 'loop_2', 'loop_3'], frameRate: 8, repeat: -1 },
   { key: 'checkpoint', texture: 'checkpoint', frames: ['on'], frameRate: 1, repeat: 0 },
   { key: 'checkpoint_off', texture: 'checkpoint', frames: ['off'], frameRate: 1, repeat: 0 },
+  { key: 'child_wave', texture: 'child', frames: ['idle_0', 'idle_1'], frameRate: 2, repeat: -1 },
 ];
 
 const BAR = { x: 154, y: 182, w: 172, h: 8 } as const;

@@ -6,6 +6,7 @@ import { exposeDebug } from '../debug';
 import { bestScore } from '../systems/records';
 import { InputMap, keyboardSource } from '../systems/InputMap';
 import { AudioBus, createAudioBus } from '../systems/AudioBus';
+import { STORY, markIntroSeen, shouldShowIntro } from '../story';
 import { addShadowText } from '../ui/bitmapText';
 import { addFireflies, addHalo, addShade, addVignette, drawPanel, ensureFxTextures } from '../ui/fx';
 
@@ -18,6 +19,8 @@ const LAYOUT = {
   titleSize: 24,
   subtitleY: 44,
   subtitleSize: 8,
+  synopsisY: 58,
+  synopsisSize: 8,
   heroX: 412,
   heroY: 84,
   heroScale: 2,
@@ -104,6 +107,7 @@ export class Title extends Phaser.Scene {
   private bgMid!: Phaser.GameObjects.TileSprite;
   private bgNear!: Phaser.GameObjects.TileSprite;
   private headerRoot!: Phaser.GameObjects.Container;
+  private synopsisRoot!: Phaser.GameObjects.Container;
   private buttonBg!: Phaser.GameObjects.Graphics;
   private buttonRoot!: Phaser.GameObjects.Container;
   private footerRoot!: Phaser.GameObjects.Container;
@@ -313,6 +317,16 @@ export class Title extends Phaser.Scene {
       shadow: PALETTE[0],
       depth: 20,
     });
+
+    // Tagline cerita: satu baris emas di bawah judul, memudar masuk setelah header.
+    this.synopsisRoot = addShadowText(this, VIEW.w / 2, LAYOUT.synopsisY, STORY.synopsis, LAYOUT.synopsisSize, {
+      origin: [0.5, 0],
+      dx: 1,
+      dy: 1,
+      color: PALETTE[14],
+      shadow: PALETTE[0],
+      depth: 20,
+    }).root;
   }
 
   private buildCards(): void {
@@ -458,6 +472,9 @@ export class Title extends Phaser.Scene {
       ease: 'Back.easeOut',
     });
 
+    this.synopsisRoot.setAlpha(0);
+    this.tweens.add({ targets: this.synopsisRoot, alpha: 1, duration: 460, delay: 380 });
+
     this.heroRoot.setAlpha(0);
     this.tweens.add({ targets: this.heroRoot, alpha: 1, duration: 600, delay: 160 });
 
@@ -541,7 +558,15 @@ export class Title extends Phaser.Scene {
     this.cameras.main.flash(110, 214, 251, 242);
     this.time.delayedCall(120, () => {
       this.cameras.main.fadeOut(180, 11, 10, 20);
-      this.time.delayedCall(190, () => this.scene.start('Game', { level: this.selected }));
+      this.time.delayedCall(190, () => {
+        // Level 1 pertama kali di sesi ini: tampilkan kartu pembuka cerita dulu.
+        if (shouldShowIntro(this.selected)) {
+          markIntroSeen();
+          this.scene.start('Intro', { level: 1 });
+          return;
+        }
+        this.scene.start('Game', { level: this.selected });
+      });
     });
   }
 }

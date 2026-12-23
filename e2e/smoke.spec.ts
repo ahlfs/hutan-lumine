@@ -41,7 +41,20 @@ async function openGame(page: Page, level = 1): Promise<void> {
   await waitScene(page, 'Title', 20_000);
   for (let i = 1; i < level; i++) await tap(page, 'ArrowRight', 100);
   await tap(page, 'Enter');
-  await waitScene(page, 'Game');
+  // Level 1 pertama kali di sesi ini memunculkan kartu pembuka cerita; lewati.
+  await page.waitForFunction(
+    () => {
+      const k = window.__hutan?.getState?.().sceneKey;
+      return k === 'Game' || k === 'Intro';
+    },
+    null,
+    { timeout: 8000 },
+  );
+  if ((await state(page)).sceneKey === 'Intro') {
+    await page.waitForTimeout(240);
+    await tap(page, 'Escape');
+    await waitScene(page, 'Game');
+  }
   await page.waitForTimeout(300);
 }
 
@@ -664,5 +677,71 @@ test.describe('lucky box & tumbuhan spora', () => {
     expect(counts[0]).toEqual({ enemies: 7, boxes: 3 });
     expect(counts[1]).toEqual({ enemies: 11, boxes: 4 });
     expect(counts[2]).toEqual({ enemies: 12, boxes: 4 });
+  });
+});
+
+test.describe('cerita: kartu pembuka & penutup', () => {
+  test('kartu pembuka muncul sebelum level 1, teks diketik, ENTER lanjut ke Game', async ({ page }) => {
+    await page.goto('/?debug=1');
+    await waitScene(page, 'Title', 20_000);
+    await tap(page, 'Enter');
+    await waitScene(page, 'Intro', 8_000);
+    const s = await state(page);
+    expect(s.lines).toBe(3);
+    expect(s.totalChars).toBeGreaterThan(100);
+    expect(s.typing).toBe(true);
+
+    // ENTER pertama menyelesaikan ketikan
+    await tap(page, 'Enter');
+    await page.waitForFunction(() => window.__hutan?.getState?.().typing === false, null, { timeout: 4000 });
+    const mid = await state(page);
+    expect(mid.revealed).toBe(mid.totalChars);
+
+    // ENTER kedua masuk ke Game level 1
+    await tap(page, 'Enter');
+    await waitScene(page, 'Game', 8_000);
+    const game = await state(page);
+    expect(game.level).toBe(1);
+    expect(game.lives).toBe(3);
+
+    // Kembali ke judul lewat pause, lalu mulai level 1 lagi: kartu tidak muncul dua kali
+    await tap(page, 'Escape');
+    await waitScene(page, 'Pause');
+    await page.waitForTimeout(240);
+    await tap(page, 'ArrowDown', 90);
+    await tap(page, 'ArrowDown', 90);
+    await tap(page, 'Enter');
+    await waitScene(page, 'Title', 8_000);
+    await page.waitForTimeout(1000);
+    await tap(page, 'Enter');
+    await waitScene(page, 'Game', 8_000);
+    expect((await state(page)).level).toBe(1);
+  });
+
+  test('kartu pembuka bisa dilewati dengan ESC', async ({ page }) => {
+    await page.goto('/?debug=1');
+    await waitScene(page, 'Title', 20_000);
+    await tap(page, 'Enter');
+    await waitScene(page, 'Intro', 8_000);
+    await page.waitForTimeout(260);
+    await tap(page, 'Escape');
+    await waitScene(page, 'Game', 8_000);
+    expect((await state(page)).level).toBe(1);
+  });
+
+  test('layar penutup level 3: epilog penyelamatan dan tombol TITLE', async ({ page }) => {
+    await openGame(page, 3);
+    await page.evaluate(() => {
+      const hook = (window as any).__hutan;
+      hook.scene.scene.start('LevelClear', { level: 3, score: 1200, bonus: 500, total: 1700, lives: 1 });
+    });
+    await waitScene(page, 'LevelClear', 8_000);
+    const clear = await state(page);
+    expect(clear.level).toBe(3);
+    expect(clear.finale).toBe(true);
+    expect(clear.endingLines).toBe(3);
+    await page.waitForTimeout(2300);
+    await tap(page, 'Enter');
+    await waitScene(page, 'Title', 8_000);
   });
 });
