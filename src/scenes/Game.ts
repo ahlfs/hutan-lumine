@@ -6,7 +6,10 @@ import { parseLevel, type LevelData, type ParsedLevel } from '../levels/schema';
 import { colorOf, PALETTE } from '../palette';
 import { BGM_FILES, createAudioBus, type AudioBus, type BgmName } from '../systems/AudioBus';
 import { collectSpore, defeatBoss, portalOpen, stompEnemy } from '../systems/Collectibles';
-import { Boss, Moth, MovingPlatform, Slime } from '../systems/Enemy';
+import { Boss, Moth, MovingPlatform, Slime, SporePlant } from '../systems/Enemy';
+import { LuckyBox } from '../systems/LuckyBox';
+import type { LuckyReward } from '../systems/luckyReward';
+import { planLob, PLANT, stepLob, type LobState } from '../systems/plantShot';
 import { playEnemyDeath, playPlayerDeath } from '../systems/deathFx';
 import type { PlayerDeathCause } from '../systems/deathPlan';
 import { shouldStomp } from '../systems/encounterLogic';
@@ -58,6 +61,12 @@ export class Game extends Phaser.Scene {
 
   private slimes: Slime[] = [];
   private moths: Moth[] = [];
+  private plants: SporePlant[] = [];
+  private boxes: LuckyBox[] = [];
+  private plantShots: { sprite: Phaser.GameObjects.Image; state: LobState }[] = [];
+  /** Kotak yang kepalanya tertumbuk frame fisika ini; diproses di update. */
+  private pendingBump: LuckyBox | null = null;
+  private boxLog: string[] = [];
   private platforms: MovingPlatform[] = [];
   private boss: Boss | null = null;
   private hasBoss = false;
@@ -91,6 +100,11 @@ export class Game extends Phaser.Scene {
     this.prevOnGround = true;
     this.slimes = [];
     this.moths = [];
+    this.plants = [];
+    this.boxes = [];
+    this.plantShots = [];
+    this.pendingBump = null;
+    this.boxLog = [];
     this.platforms = [];
     this.boss = null;
     this.hasBoss = false;
@@ -160,6 +174,7 @@ export class Game extends Phaser.Scene {
       this.glow.update(delta, this.inputMap.glowHeld, lantern.x, lantern.y);
       this.player.setGlowing(this.glow.active);
     }
+    this.processBoxBump();
 
     const motion = this.player.motion;
     const body = this.player.sprite.body as Phaser.Physics.Arcade.Body;
@@ -169,6 +184,7 @@ export class Game extends Phaser.Scene {
 
     this.updatePlatforms(delta);
     this.interactEnemies(delta);
+    this.updatePlantShots(delta);
     this.updateShots();
     this.updateInvuln(now);
     this.checkFall();
@@ -250,8 +266,10 @@ export class Game extends Phaser.Scene {
     }
     this.glow.setHiddenEntities(spawned.hiddenSpores);
 
-    this.slimes = spawned.slimes.map((s) => new Slime(s));
+    this.slimes = spawned.slimes.map((s) => new Slime(s, (x, y) => this.solidAt(x, y)));
     this.moths = spawned.moths.map((s) => new Moth(s));
+    this.plants = spawned.plants.map((s) => new SporePlant(s));
+    this.boxes = spawned.luckyBoxes.map((s) => new LuckyBox(this, s));
     this.boss = spawned.boss ? new Boss(spawned.boss) : null;
     this.hasBoss = spawned.boss !== null;
     this.platforms = spawned.movingPlatforms.map(
@@ -262,6 +280,16 @@ export class Game extends Phaser.Scene {
     this.physics.add.collider(this.player.sprite, this.tilemap.oneway);
     if (revealImages.length > 0) this.physics.add.collider(this.player.sprite, revealImages);
     for (const plat of this.platforms) this.physics.add.collider(this.player.sprite, plat.sprite);
+    // Lucky box solid: disundul saat kepala menumbuk sisi bawahnya (blocked.up).
+    for (const box of this.boxes) {
+      this.physics.add.collider(this.player.sprite, box.sprite, (_p: unknown, obj: unknown) => {
+        if (this.dead || this.cleared || !this.player) return;
+        const pb = this.player.sprite.body as Phaser.Physics.Arcade.Body;
+        if (!pb.blocked.up && !pb.touching.up) return;
+        const hit = this.boxes.find((b) => b.sprite === obj);
+        if (hit && !hit.used) this.pendingBump = hit;
+      });
+    }
 
     const onSpore = (_p: unknown, obj: unknown) => this.collectSporeSprite(obj as Phaser.Physics.Arcade.Sprite);
     for (const spore of spawned.spores) this.physics.add.overlap(this.player.sprite, spore, onSpore);
@@ -391,6 +419,19 @@ export class Game extends Phaser.Scene {
       }
     }
 
+    for (const plant of this.plants) {
+      if (!plant.alive) continue;
+      const step = plant.update(dtMs, this.dead ? null : { x: this.player.sprite.x, y: this.player.sprite.y });
+      if (step.shoot) this.firePlantShot(plant);
+      if (!this.physics.overlap(this.player.sprite, plant.sprite)) continue;
+      if (stomped(plant.sprite)) {
+        plant.dying = true;
+        this.onEnemyStomped('plant', plant.sprite);
+      } else {
+        this.takeHit('hit');
+      }
+    }
+
     if (this.boss && !this.boss.dead) {
       const b = this.boss.sprite;
       const awake = Math.abs(b.x - this.player.sprite.x) < BOSS_AWAKE_PX;
@@ -412,7 +453,7 @@ export class Game extends Phaser.Scene {
   }
 
   /** Musuh diinjak: skor, pantulan, dan animasi mati sesuai jenisnya. */
-  private onEnemyStomped(kind: 'slime' | 'moth', sprite: Phaser.Physics.Arcade.Sprite): void {
+  private onEnemyStomped(kind: 'slime' | 'moth' | 'plant', sprite: Phaser.Physics.Arcade.Sprite): void {
     if (!this.player) return;
     playEnemyDeath(this, kind, sprite);
     this.deathLog.push(kind);
@@ -462,6 +503,107 @@ export class Game extends Phaser.Scene {
       alive.push(shot);
     }
     this.shots = alive;
+  }
+
+  /** Piksel ini punya pijakan (solid/oneway)? Dipakai slime agar berbalik di bibir jurang. */
+  private solidAt(x: number, y: number): boolean {
+    if (!this.parsed) return true;
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    const kind = this.parsed.tiles[ty]?.[tx];
+    return kind === 'solid' || kind === 'oneway';
+  }
+
+  /** Sundulan lucky box: terapkan hadiah, catat, dan tampilkan pop-up. */
+  private processBoxBump(): void {
+    const box = this.pendingBump;
+    this.pendingBump = null;
+    if (!box || box.used || !this.player || this.dead || this.cleared) return;
+    const res = box.bump(Math.random, this.run, this.glow ? this.glow.state.energy : 0);
+    if (!res) return;
+    this.run = res.run;
+    if (this.glow) this.glow.addEnergy(res.energy - this.glow.state.energy);
+    this.boxLog.push(res.reward);
+    this.deathLog.push(`box:${res.reward}`);
+    this.showBoxReward(box, res.reward, res.label);
+  }
+
+  /** Pop-up hadiah: ikon naik dari kotak + teks melayang, keduanya memudar. */
+  private showBoxReward(box: LuckyBox, reward: LuckyReward, label: string): void {
+    const x = box.sprite.x;
+    const y = box.sprite.y - 10;
+    const icon =
+      reward === 'heart'
+        ? this.add.image(x, y, 'heart', 'full').setDepth(3)
+        : this.add.image(x, y, 'spore', 'spin_0').setDepth(3).setScale(0.8);
+    if (reward === 'energy') icon.setTint(colorOf(PALETTE[9]));
+    this.tweens.add({
+      targets: icon,
+      y: y - 18,
+      alpha: 0,
+      duration: 620,
+      ease: 'Quad.easeOut',
+      onComplete: () => icon.destroy(),
+    });
+    const text = addBitmapText(this, x, y - 8, label, 8)
+      .setOrigin(0.5, 1)
+      .setDepth(4)
+      .setTint(colorOf(PALETTE[15]));
+    this.tweens.add({
+      targets: text,
+      y: y - 26,
+      alpha: 0,
+      duration: 760,
+      ease: 'Quad.easeOut',
+      onComplete: () => text.destroy(),
+    });
+    this.audio.play(reward === 'heart' ? 'checkpoint' : reward === 'energy' ? 'glow_on' : 'spore');
+  }
+
+  /** Tumbuhan menembak: busur balistik menuju pemain (lihat plantShot.ts). */
+  private firePlantShot(plant: SporePlant): void {
+    if (!this.player) return;
+    const from = plant.muzzle();
+    const to = { x: this.player.sprite.x, y: this.player.sprite.y - 6 };
+    const plan = planLob(from, to, TUNING.gravity);
+    const sprite = this.add
+      .image(from.x, from.y, 'spore', 'spin_0')
+      .setDepth(2)
+      .setScale(PLANT.shotScale)
+      .setTint(colorOf(PALETTE[12]));
+    this.plantShots.push({ sprite, state: { x: from.x, y: from.y, vx: plan.vx, vy: plan.vy, ageMs: 0 } });
+  }
+
+  /** Gerakkan spora tanaman; hilang saat kena tile solid, kedaluwarsa, atau mengenai pemain. */
+  private updatePlantShots(dtMs: number): void {
+    if (this.plantShots.length === 0) return;
+    const next: { sprite: Phaser.GameObjects.Image; state: LobState }[] = [];
+    const pbody = this.player ? (this.player.sprite.body as Phaser.Physics.Arcade.Body) : null;
+    for (const shot of this.plantShots) {
+      const s = stepLob(shot.state, dtMs, TUNING.gravity);
+      const tx = Math.floor(s.x / TILE);
+      const ty = Math.floor(s.y / TILE);
+      const kind = this.parsed?.tiles[ty]?.[tx];
+      if (kind === 'solid' || s.ageMs > SHOT_LIFETIME_MS) {
+        shot.sprite.destroy();
+        continue;
+      }
+      shot.sprite.setPosition(s.x, s.y);
+      const hitPlayer =
+        !!pbody &&
+        !this.dead &&
+        s.x + 6 >= pbody.left &&
+        s.x - 6 <= pbody.right &&
+        s.y + 6 >= pbody.top &&
+        s.y - 6 <= pbody.bottom;
+      if (hitPlayer) {
+        shot.sprite.destroy();
+        this.takeHit('hit');
+        continue;
+      }
+      next.push({ sprite: shot.sprite, state: s });
+    }
+    this.plantShots = next;
   }
 
   private updateInvuln(now: number): void {
@@ -598,6 +740,8 @@ export class Game extends Phaser.Scene {
     this.inputMap?.reset();
     for (const shot of this.shots) shot.destroy();
     this.shots = [];
+    for (const shot of this.plantShots) shot.sprite.destroy();
+    this.plantShots = [];
     this.glow?.destroy();
     this.glow = null;
     this.player = null;
@@ -634,8 +778,21 @@ export class Game extends Phaser.Scene {
         dead: this.dead,
         cleared: this.cleared,
         hasCheckpoint: this.checkpointPoint !== null,
-        enemies: this.slimes.filter((s) => s.alive).length + this.moths.filter((m) => m.alive).length,
-        dying: this.slimes.filter((s) => s.sprite.active && s.dying).length + this.moths.filter((m) => m.sprite.active && m.dying).length,
+        enemies:
+          this.slimes.filter((s) => s.alive).length +
+          this.moths.filter((m) => m.alive).length +
+          this.plants.filter((p) => p.alive).length,
+        dying:
+          this.slimes.filter((s) => s.sprite.active && s.dying).length +
+          this.moths.filter((m) => m.sprite.active && m.dying).length +
+          this.plants.filter((p) => p.sprite.active && p.dying).length,
+        boxes: this.boxes.map((b) => ({
+          x: Math.round(b.sprite.x),
+          y: Math.round(b.sprite.y),
+          used: b.used,
+        })),
+        boxRewards: [...this.boxLog],
+        plantShots: this.plantShots.map((s) => ({ x: Math.round(s.state.x), y: Math.round(s.state.y) })),
         deaths: [...this.deathLog],
         bossHits: this.boss ? this.boss.hits : null,
         bossAlive: this.hasBoss ? !!this.boss && !this.boss.dead : null,
@@ -669,7 +826,9 @@ export class Game extends Phaser.Scene {
           [
             ...this.slimes.filter((s) => s.alive).map((s) => ({ kind: 'slime', x: s.sprite.x, y: s.sprite.y })),
             ...this.moths.filter((m) => m.alive).map((m) => ({ kind: 'moth', x: m.sprite.x, y: m.sprite.y })),
+            ...this.plants.filter((p) => p.alive).map((p) => ({ kind: 'plant', x: p.sprite.x, y: p.sprite.y })),
           ],
+        boxPos: () => this.boxes.map((b) => ({ x: b.sprite.x, y: b.sprite.y, used: b.used })),
         sporePos: () =>
           (this.tilemap?.spawned.spores ?? [])
             .filter((s) => s.active)

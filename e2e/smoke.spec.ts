@@ -292,12 +292,13 @@ test('level clear: portal membuka level berikutnya dan menyimpan rekor', async (
 
 test('game over: tiga kali kena lalu retry mengembalikan 3 nyawa', async ({ page }) => {
   await openGame(page, 1);
-  const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
-  expect(slime).toBeTruthy();
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const s = await state(page);
     if (s.sceneKey === 'GameOver') break;
-    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    // posisi slime dibaca ulang tiap percobaan: slime terus berpatroli, koordinat lama bisa meleset
+    const target = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+    expect(target).toBeTruthy();
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [target!.x, target!.y]);
     await page.waitForTimeout(2300);
   }
   await waitScene(page, 'GameOver', 8_000);
@@ -554,12 +555,12 @@ test.describe('nyawa, cahaya, & animasi mati', () => {
 
 test('GameOver tanpa input nama: huruf tidak disimpan, Enter langsung mengulang level', async ({ page }) => {
   await openGame(page, 1);
-  const slime = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
-  expect(slime).toBeTruthy();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const s = await state(page);
     if (s.sceneKey === 'GameOver') break;
-    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [slime!.x, slime!.y]);
+    const target = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'slime');
+    expect(target).toBeTruthy();
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [target!.x, target!.y]);
     await page.waitForTimeout(2300);
   }
   await waitScene(page, 'GameOver', 8_000);
@@ -578,4 +579,90 @@ test('GameOver tanpa input nama: huruf tidak disimpan, Enter langsung mengulang 
   await waitScene(page, 'Game');
   const again = await state(page);
   expect(again.lives).toBe(3);
+});
+
+test.describe('lucky box & tumbuhan spora', () => {
+  /** Baris tanah (tile) di kolom x, dari data terrain debug. */
+  async function groundRowAt(page: Page, x: number): Promise<number> {
+    const terr = await page.evaluate(() => window.__hutan!.terrain!());
+    return terr.top[Math.floor(x / 16)]!;
+  }
+
+  test('lucky box: disundul dari bawah memberi hadiah, lalu jadi bekas dan tidak bisa disundul lagi', async ({ page }) => {
+    await openGame(page, 1);
+    const before = await state(page);
+    expect(before.boxes.length).toBeGreaterThan(0);
+    const box = before.boxes[0];
+    const groundRow = await groundRowAt(page, box.x);
+    // Berdiri tepat di bawah kotak lalu lompat: kepala menumbuk sisi bawah kotak.
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [box.x, groundRow * 16 - 16]);
+    await page.waitForTimeout(250);
+    await page.keyboard.down('Space');
+    await page.waitForFunction(() => (window.__hutan?.getState?.().boxRewards ?? []).length > 0, null, { timeout: 4000 });
+    await page.keyboard.up('Space');
+    const after = await state(page);
+
+    expect(after.boxes[0].used).toBe(true);
+    expect(after.boxRewards).toHaveLength(1);
+    expect(['spore', 'energy', 'heart']).toContain(after.boxRewards[0]);
+    expect(after.deaths).toContain(`box:${after.boxRewards[0]}`);
+    // Di level baru (energi & nyawa penuh) semua hadiah menaikkan skor: spora 100, energi→100, hati→300.
+    expect(after.score).toBeGreaterThan(before.score);
+    expect(after.score - before.score).toBeGreaterThanOrEqual(100);
+
+    // Sundulan kedua: kotak sudah bekas → tidak ada hadiah tambahan.
+    await page.waitForTimeout(600);
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(450);
+    await page.keyboard.up('Space');
+    await page.waitForTimeout(500);
+    const again = await state(page);
+    expect(again.boxRewards).toHaveLength(1);
+  });
+
+  test('tumbuhan spora menembakkan spora ke arah pemain dan tembakan bisa mengenai', async ({ page }) => {
+    await openGame(page, 1);
+    const plants = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).filter((e) => e.kind === 'plant');
+    expect(plants.length).toBeGreaterThan(0);
+    const plant = plants[0];
+    const standX = plant.x - 64;
+    const groundRow = await groundRowAt(page, standX);
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y), [standX, groundRow * 16 - 16]);
+    await page.waitForTimeout(200);
+    const before = await state(page);
+
+    await page.waitForFunction(() => (window.__hutan?.getState?.().plantShots ?? []).length > 0, null, { timeout: 3000 });
+    const firing = await state(page);
+    expect(firing.plantShots.length).toBeGreaterThan(0);
+
+    // Tetap berdiri diam: spora melengkung ke posisi pemain lalu mengenai (nyawa berkurang).
+    await page.waitForFunction((n) => (window.__hutan?.getState?.().lives ?? n) < n, before.lives, { timeout: 3500 });
+    const hit = await state(page);
+    expect(hit.lives).toBe(before.lives - 1);
+  });
+
+  test('tumbuhan spora bisa dikalahkan dengan injakan: animasi mati layu lalu sprite hilang', async ({ page }) => {
+    await openGame(page, 1);
+    const before = await state(page);
+    const plant = (await page.evaluate(() => window.__hutan!.enemyPos?.() ?? [])).find((e) => e.kind === 'plant');
+    expect(plant).toBeTruthy();
+    await page.evaluate(([x, y]) => window.__hutan!.teleport!(x, y - 52), [plant!.x, plant!.y]);
+    await page.waitForFunction(() => (window.__hutan?.getState?.().deaths ?? []).includes('plant'), null, { timeout: 4000 });
+    const dying = await state(page);
+    expect(dying.enemies).toBe(before.enemies - 1);
+    expect(dying.score).toBeGreaterThanOrEqual(before.score + 100);
+    await page.waitForFunction(() => window.__hutan?.getState?.().dying === 0, null, { timeout: 2500 });
+  });
+
+  test('level lebih padat: total musuh dan lucky box bertambah di tiap level', async ({ page }) => {
+    const counts = [];
+    for (const level of [1, 2, 3]) {
+      await openGame(page, level);
+      const s = await state(page);
+      counts.push({ enemies: s.enemies, boxes: s.boxes.length });
+    }
+    expect(counts[0]).toEqual({ enemies: 7, boxes: 3 });
+    expect(counts[1]).toEqual({ enemies: 11, boxes: 4 });
+    expect(counts[2]).toEqual({ enemies: 12, boxes: 4 });
+  });
 });

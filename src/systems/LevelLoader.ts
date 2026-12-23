@@ -18,6 +18,8 @@ export interface SpawnedEntities {
   hiddenSpores: Phaser.Physics.Arcade.Sprite[];
   slimes: Phaser.Physics.Arcade.Sprite[];
   moths: Phaser.Physics.Arcade.Sprite[];
+  plants: Phaser.Physics.Arcade.Sprite[];
+  luckyBoxes: Phaser.Physics.Arcade.Sprite[];
   boss: Phaser.Physics.Arcade.Sprite | null;
   checkpoints: Phaser.Physics.Arcade.Sprite[];
   portal: Phaser.Physics.Arcade.Sprite | null;
@@ -157,6 +159,8 @@ export function spawnEntities(
     hiddenSpores: [],
     slimes: [],
     moths: [],
+    plants: [],
+    luckyBoxes: [],
     boss: null,
     checkpoints: [],
     portal: null,
@@ -207,6 +211,23 @@ export function spawnEntities(
         noGravity(moth);
         moth.play('moth_fly');
         spawned.moths.push(moth);
+        break;
+      }
+      case 'enemy_plant': {
+        // 24x24, berdiri di tanah; body immovable — tidak bergerak, hanya menembak.
+        const plant = scene.physics.add.sprite(cx, bottomAlignedY(e.y, 24), 'plant', 'idle_0');
+        plant.setDepth(2).setImmovable(true);
+        noGravity(plant);
+        plant.play('plant_idle');
+        spawned.plants.push(plant);
+        break;
+      }
+      case 'lucky_box': {
+        // Kotak 16x16 di tengah tile; solid dan tidak jatuh (body.moves = false di LuckyBox).
+        const box = scene.physics.add.sprite(cx, cy, 'luckybox', 'idle_0');
+        box.setDepth(2).setImmovable(true);
+        noGravity(box);
+        spawned.luckyBoxes.push(box);
         break;
       }
       case 'boss': {

@@ -86,15 +86,19 @@ function renderRows(width, height, top, extra = new Map()) {
   return rows;
 }
 
-/** Slot entitas unik: cari kolom flat (lebar minW) terdekat dari targetX, berjarak `gap` dari yang lain. */
-function makePlacer(top, avoid = new Set()) {
+/**
+ * Slot entitas unik: cari kolom flat (lebar minW) terdekat dari targetX, berjarak `gap` dari yang lain.
+ * `blocked` berisi sel batu gua (key "x,y") supaya kotak tidak diletakkan menembus atap/dinding.
+ */
+function makePlacer(top, avoid = new Set(), blocked = new Map()) {
   const used = [];
   const W = top.length;
+  const isBlocked = (x, y) => blocked.has(`${x},${y}`);
   return {
     mark(x) {
       used.push(x);
     },
-    spot(targetX, minW = 3, gap = 8, from = 4, to = W - 4) {
+    spot(targetX, minW = 3, gap = 8, from = 4, to = W - 4, spans = []) {
       let best = null;
       let bestD = Infinity;
       for (let x = Math.max(from, 4); x < Math.min(to, W - 4); x++) {
@@ -109,6 +113,8 @@ function makePlacer(top, avoid = new Set()) {
             break;
           }
         }
+        // opsional: hindari rentang kolom tertentu (mis. interior gua gelap)
+        if (ok && spans.some(([a, b]) => x + minW > a && x < b)) ok = false;
         if (!ok) continue;
         if (used.some((u) => Math.abs(u - x) < gap)) continue;
         const d = Math.abs(x - targetX);
@@ -117,7 +123,44 @@ function makePlacer(top, avoid = new Set()) {
           bestD = d;
         }
       }
-      if (best === null) throw new Error(`tidak ada slot dekat x=${targetX}`);
+      if (best === null) {
+        throw new Error(
+          `tidak ada slot dekat x=${targetX} (minW=${minW}, gap=${gap}, used=${JSON.stringify([...used].sort((a, b) => a - b))})`,
+        );
+      }
+      used.push(best);
+      return best;
+    },
+    /**
+     * Kolom untuk lucky box mengambang: tanah flat ≥ 2 kolom dan ruang kosong
+     * 3 tile di atas kepala (tidak ada batu gua) supaya pemain bisa melompat menyundulnya.
+     */
+    boxSpot(targetX, gap = 8, from = 6, to = W - 6, spans = []) {
+      let best = null;
+      let bestD = Infinity;
+      for (let x = Math.max(from, 4); x < Math.min(to, W - 6); x++) {
+        const t = top[x];
+        if (t === null || top[x + 1] !== t) continue;
+        let ok = true;
+        for (let i = 0; i < 2 && ok; i++) {
+          if (avoid.has(x + i - 1) || avoid.has(x + i + 1)) ok = false;
+          if (top[x + i] === null) ok = false;
+        }
+        for (let i = 0; i < 2 && ok; i++) {
+          for (let dy = -4; dy <= -2; dy++) {
+            if (isBlocked(x + i, t + dy)) ok = false;
+          }
+        }
+        if (ok && spans.some(([a, b]) => x + 2 > a && x < b)) ok = false;
+        if (!ok) continue;
+        if (used.some((u) => Math.abs(u - x) < gap)) continue;
+        const d = Math.abs(x - targetX);
+        if (d < bestD) {
+          best = x;
+          bestD = d;
+        }
+      }
+      if (best === null) throw new Error(`tidak ada slot kotak dekat x=${targetX} (gap=${gap}, used=${JSON.stringify([...used].sort((a, b) => a - b))})`);
       used.push(best);
       return best;
     },
@@ -222,13 +265,21 @@ function buildLevel1() {
     { x0: 56, x1: 76 },
     { x0: 139, x1: 159 },
   ]);
-  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
+  // Batu gua ditulis lebih dulu supaya penempatan kotak bisa memeriksa ruang kosong.
+  const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
+  const place = makePlacer(top, caveWallCols(caves), extra);
   const entities = [];
 
   const groundY = (x) => top[x] - 1;
   place.mark(3);
   entities.push({ type: 'player_start', x: 3, y: groundY(3) });
+
+  // Checkpoint ditandai lebih dulu supaya musuh & kotak menjaga jarak dari titik respawn.
+  {
+    const x = place.spot(110, 3, 10);
+    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  }
 
   const s1 = place.spot(10, 3, 6);
   entities.push({ type: 'sign', x: s1, y: groundY(s1), text: 'TAHAN X UNTUK BERSINAR' });
@@ -239,22 +290,28 @@ function buildLevel1() {
     const x = place.spot(tx, 3, 8);
     entities.push({ type: 'spore', x, y: top[x] - 2 });
   }
-  for (const tx of [62, 132]) {
-    const x = place.spot(tx, 4, 10);
+  // 7 musuh: 3 slime, 2 moth, 2 tumbuhan spora — semuanya di luar gua gelap
+  // supaya level pertama tetap terbaca (pemain belum terbiasa bertarung dalam gelap).
+  const noCave = caves.map((c) => [c.a - 1, c.b + 1]);
+  for (const tx of [62, 132, 176]) {
+    const x = place.spot(tx, 4, 10, 4, spec.width - 4, noCave);
     entities.push({ type: 'enemy_slime', x, y: groundY(x) });
   }
-  {
-    const x = place.spot(88, 3, 10);
+  for (const tx of [85, 150]) {
+    const x = place.spot(tx, 3, 10, 4, spec.width - 4, noCave);
     entities.push({ type: 'enemy_moth', x, y: top[x] - 5 });
   }
-  {
-    const x = place.spot(110, 3, 10);
-    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  for (const tx of [160, 205]) {
+    const x = place.spot(tx, 3, 8, 4, spec.width - 4, noCave);
+    entities.push({ type: 'enemy_plant', x, y: groundY(x) });
+  }
+  // 3 lucky box mengambang 2 tile di atas tanah.
+  for (const tx of [34, 96, 168]) {
+    const x = place.boxSpot(tx, 6, 6, spec.width - 6, noCave);
+    entities.push({ type: 'lucky_box', x, y: top[x] - 3 });
   }
   const px = spec.width - 5;
   entities.push({ type: 'goal_portal', x: px, y: groundY(px) });
-
-  const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
   return {
     name: 'Hutan Tepi',
@@ -292,8 +349,8 @@ function buildLevel2() {
     const x0 = 16 + i * 47;
     return { x0, x1: Math.min(x0 + 41, spec.width - 3) };
   }));
-  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
+  const place = makePlacer(top, caveWallCols(caves), extra);
   const entities = [];
   const groundY = (x) => top[x] - 1;
 
@@ -322,22 +379,31 @@ function buildLevel2() {
   // 5 darkZone gua batu.
   const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
-  // 6 spora tersembunyi di area gelap + 3 slime + 3 moth.
+  {
+    const x = place.spot(130, 3, 10);
+    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  }
+  // 6 spora tersembunyi di area gelap + 11 musuh (4 slime, 4 moth, 3 tumbuhan spora).
   for (const tx of [40, 74, 104, 142, 176, 214]) {
     const x = place.spot(tx, 3, 8);
     entities.push({ type: 'spore_hidden', x, y: top[x] - 2 });
   }
-  for (const tx of [58, 120, 200]) {
-    const x = place.spot(tx, 4, 10);
+  for (const tx of [58, 120, 200, 232]) {
+    const x = place.spot(tx, 4, 8);
     entities.push({ type: 'enemy_slime', x, y: groundY(x) });
   }
-  for (const tx of [86, 158, 226]) {
-    const x = place.spot(tx, 3, 10);
+  for (const tx of [86, 158, 226, 44]) {
+    const x = place.spot(tx, 3, 8);
     entities.push({ type: 'enemy_moth', x, y: top[x] - 5 });
   }
-  {
-    const x = place.spot(130, 3, 10);
-    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  for (const tx of [100, 176, 222]) {
+    const x = place.spot(tx, 3, 8);
+    entities.push({ type: 'enemy_plant', x, y: groundY(x) });
+  }
+  // 4 lucky box mengambang 2 tile di atas tanah.
+  for (const tx of [34, 112, 190, 244]) {
+    const x = place.boxSpot(tx, 6);
+    entities.push({ type: 'lucky_box', x, y: top[x] - 3 });
   }
   const px = spec.width - 5;
   entities.push({ type: 'goal_portal', x: px, y: groundY(px) });
@@ -380,8 +446,8 @@ function buildLevel3() {
     { x0: 118, x1: 157 },
     { x0: arenaStart - 8, x1: Math.min(arenaStart + 35, spec.width - 3) },
   ]);
-  const place = makePlacer(top, caveWallCols(caves));
   const extra = new Map();
+  const place = makePlacer(top, caveWallCols(caves), extra);
   const entities = [];
   const groundY = (x) => top[x] - 1;
 
@@ -403,6 +469,10 @@ function buildLevel3() {
 
   const darkZones = caves.map((c) => buildCave(extra, top, c, spec.height));
 
+  {
+    const x = place.spot(240, 3, 10, 200, arenaStart - 4);
+    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  }
   for (const tx of [52, 100, 170]) {
     const x = place.spot(tx, 3, 8);
     entities.push({ type: 'spore', x, y: top[x] - 2 });
@@ -411,17 +481,23 @@ function buildLevel3() {
     const x = place.spot(tx, 3, 8);
     entities.push({ type: 'spore_hidden', x, y: top[x] - 2 });
   }
-  for (const tx of [46, 112, 196]) {
-    const x = place.spot(tx, 4, 10);
+  // 12 musuh: 4 slime, 4 moth, 4 tumbuhan spora.
+  for (const tx of [46, 112, 196, 150]) {
+    const x = place.spot(tx, 4, 8);
     entities.push({ type: 'enemy_slime', x, y: groundY(x) });
   }
-  for (const tx of [84, 146, 214]) {
-    const x = place.spot(tx, 3, 10);
+  for (const tx of [84, 146, 214, 176]) {
+    const x = place.spot(tx, 3, 8);
     entities.push({ type: 'enemy_moth', x, y: top[x] - 5 });
   }
-  {
-    const x = place.spot(240, 3, 10, 200, arenaStart - 4);
-    entities.push({ type: 'checkpoint', x, y: groundY(x) });
+  for (const tx of [64, 132, 200, 228]) {
+    const x = place.spot(tx, 3, 8);
+    entities.push({ type: 'enemy_plant', x, y: groundY(x) });
+  }
+  // 4 lucky box mengambang 2 tile di atas tanah.
+  for (const tx of [40, 104, 180, 222]) {
+    const x = place.boxSpot(tx, 6);
+    entities.push({ type: 'lucky_box', x, y: top[x] - 3 });
   }
   // Spora bantu di arena boss (isi ulang energi) lalu boss dan portal.
   for (const tx of [arenaStart + 6, spec.width - 12]) {

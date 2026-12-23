@@ -739,6 +739,127 @@ def gen_heart() -> tuple[Canvas, dict]:
     return sheet, grid_frames(sheet.w, sheet.h, 16, 16, frames)
 
 
+# =========================================================================== SPORE PLANT
+# 24x24, 4 frames (idle_0, idle_1, shoot_0, shoot_1). Rooted ambush plant: leaf
+# collar on the ground, thick stem, magenta pod head with cyan throat that opens to
+# fire a lobbed spore. Head sways when idle; bottom row sits on the ground line.
+
+PLANT_MUZZLE = (0.0, -8.0)  # offset of the mouth from sprite centre (12, 12)
+
+
+def draw_plant(mouth: int, sway: float, tilt: float) -> Canvas:
+    c = Canvas(24, 24)
+    # leaf collar anchored on the ground line (y=23)
+    for (lx, ly, rx, ry, col, lit, shade) in [
+        (4.6, 21.2, 4.6, 1.9, LEAF, LIME, PINE),
+        (19.4, 21.4, 4.4, 1.8, LEAF, LIME, PINE),
+        (8.2, 22.4, 3.0, 1.4, PINE, LEAF, FOREST),
+        (16.4, 22.5, 2.8, 1.3, PINE, LEAF, FOREST),
+    ]:
+        m = c.ellipse_mask(lx, ly, rx, ry)
+        c.paint(m, col)
+        c.rim(m, lit=lit, shade=shade, lit_dir=(-1, -1), offset=1.0)
+    # stem
+    c.rect(11, 14, 2, 8, PINE)
+    c.vline(11, 14, 21, LEAF)
+    # pod head
+    hx = 12.0 + sway
+    hy = 10.4 + tilt
+    head = c.ellipse_mask(hx, hy, 6.4, 5.2)
+    c.paint(head, MAGENTA)
+    c.rim(head, lit=PINK, shade=PLUM, lit_dir=(-1, -1), offset=1.6)
+    # cyan speckles on the crown
+    for (sx, sy) in [(-2.8, -3.4), (1.6, -3.9), (4.0, -1.6), (-4.8, -1.0)]:
+        c.px(hx + sx, hy + sy, CYAN)
+    # narrow glowing eyes
+    eyi = int(round(hy - 1.2))
+    c.hline(int(round(hx - 4.2)), int(round(hx - 2.2)), eyi, CREAM)
+    c.hline(int(round(hx + 2.2)), int(round(hx + 4.2)), eyi, CREAM)
+    c.px(hx - 3.2, eyi + 1, GOLD)
+    c.px(hx + 3.2, eyi + 1, GOLD)
+    # mouth: closed slit -> open cavity with cyan throat glow
+    my = hy + 2.4
+    if mouth == 0:
+        c.hline(int(round(hx - 2.4)), int(round(hx + 1.4)), int(round(my)), INK)
+        c.px(hx - 2.0, my + 1, CREAM)
+        c.px(hx + 1.0, my + 1, CREAM)
+    else:
+        rx = 3.2 if mouth == 1 else 4.2
+        ry = 1.5 if mouth == 1 else 2.2
+        cavity = c.ellipse_mask(hx, my + 0.4, rx, ry) & head
+        c.paint(cavity, NIGHT)
+        glow = c.ellipse_mask(hx, my + 0.6, rx * 0.55, ry * 0.55) & cavity
+        c.paint(glow, AQUA if mouth == 1 else CYAN)
+        c.paint(c.ellipse_mask(hx, my + 0.6, rx * 0.25, ry * 0.28) & cavity, MIST if mouth == 2 else AQUA)
+        # cream fangs on the upper lip
+        c.px(hx - rx + 0.6, my - ry + 0.8, CREAM)
+        c.px(hx + rx - 0.8, my - ry + 0.8, CREAM)
+    c.outline(INK)
+    return c
+
+
+def gen_plant() -> tuple[Canvas, dict]:
+    frames = ["idle_0", "idle_1", "shoot_0", "shoot_1"]
+    poses = [(0, 0.0, 0.0), (0, 0.9, 0.0), (1, 0.0, -1.0), (2, 0.0, -1.0)]
+    sheet = Canvas(24 * len(frames), 24)
+    for i, (mouth, sway, tilt) in enumerate(poses):
+        sheet.blit(draw_plant(mouth, sway, tilt), i * 24, 0)
+    return sheet, grid_frames(sheet.w, sheet.h, 24, 24, frames)
+
+
+# =========================================================================== LUCKY BOX
+# 16x16, 3 frames (idle_0, idle_1, used). Bumpable gold box with a cyan gem and a
+# twinkling corner sparkle; after it has been bumped the gem goes dark (used).
+
+
+def draw_luckybox(used: bool, twinkle: int) -> Canvas:
+    c = Canvas(16, 16)
+    if used:
+        frame, panel, bevel, shade, rivet = DUSK, NIGHT, VIOLET, INK, PLUM
+    else:
+        frame, panel, bevel, shade, rivet = GOLD, PLUM, CREAM, MAGENTA, CREAM
+    c.rect(1, 2, 14, 12, frame)
+    c.rect(3, 4, 10, 8, panel)
+    # bevel: lit top/left, shaded bottom/right
+    c.hline(2, 12, 2, bevel)
+    c.vline(1, 3, 13, bevel)
+    c.hline(3, 13, 13, shade)
+    c.vline(14, 3, 13, shade)
+    # rivets on the four corners
+    for (rx, ry) in [(2, 3), (13, 3), (2, 13), (13, 13)]:
+        c.px(rx, ry, rivet)
+    # centre gem
+    gem = c.poly_mask([(8, 5.0), (10.5, 8.0), (8, 11.0), (5.5, 8.0)])
+    if used:
+        c.paint(gem, DUSK)
+        c.px(7, 8, INK)
+        c.px(8, 8, INK)
+    else:
+        c.paint(gem, CYAN)
+        c.rim(gem, lit=MIST, shade=AQUA, lit_dir=(-1, -1), offset=1.4)
+        c.px(7, 7, CREAM)
+    c.outline(INK)
+    if not used:
+        # twinkling sparkle pair (drawn after the outline so it stays 1px crisp)
+        if twinkle == 0:
+            c.px(13, 1, CREAM)
+            c.px(2, 0, CREAM)
+        else:
+            c.px(12, 1, MIST)
+            c.px(1, 1, MIST)
+            c.px(14, 0, CREAM)
+    return c
+
+
+def gen_luckybox() -> tuple[Canvas, dict]:
+    frames = ["idle_0", "idle_1", "used"]
+    sheet = Canvas(16 * len(frames), 16)
+    sheet.blit(draw_luckybox(False, 0), 0, 0)
+    sheet.blit(draw_luckybox(False, 1), 16, 0)
+    sheet.blit(draw_luckybox(True, 0), 32, 0)
+    return sheet, grid_frames(sheet.w, sheet.h, 16, 16, frames)
+
+
 # =========================================================================== TILES
 # 16x16, 8 columns. Ground/brick patterns wrap horizontally so rows tile seamlessly.
 
@@ -1393,6 +1514,8 @@ SPRITE_SPECS = {
     "hero": (32, 32, 18),
     "slime": (24, 24, 6),
     "moth": (24, 24, 4),
+    "plant": (24, 24, 4),
+    "luckybox": (16, 16, 3),
     "spore": (16, 16, 4),
     "boss": (48, 48, 4),
     "portal": (32, 48, 4),
@@ -1410,6 +1533,8 @@ REQUIRED_FRAMES = {
             + ["jump_0", "jump_1", "fall_0", "hurt_0", "glow_0", "glow_1", "die_0", "die_1"],
     "slime": [f"walk_{i}" for i in range(4)] + ["cower_0", "cower_1"],
     "moth": [f"fly_{i}" for i in range(4)],
+    "plant": ["idle_0", "idle_1", "shoot_0", "shoot_1"],
+    "luckybox": ["idle_0", "idle_1", "used"],
     "spore": [f"spin_{i}" for i in range(4)],
     "boss": ["idle_0", "idle_1", "hurt_0", "hurt_1"],
     "portal": [f"loop_{i}" for i in range(4)],
@@ -1423,8 +1548,8 @@ REQUIRED_FRAMES = {
     "bg_near": ["bg_near_0"],
 }
 
-ATLAS_ORDER = ["hero", "slime", "moth", "spore", "boss", "portal", "checkpoint", "heart", "tiles",
-               "cave_wall", "bg_far", "bg_mid", "bg_near"]
+ATLAS_ORDER = ["hero", "slime", "moth", "plant", "luckybox", "spore", "boss", "portal", "checkpoint",
+               "heart", "tiles", "cave_wall", "bg_far", "bg_mid", "bg_near"]
 
 
 def build_all() -> dict:
@@ -1443,6 +1568,10 @@ def build_all() -> dict:
     add_sprite("slime", sheet, frames)
     sheet, frames = gen_moth()
     add_sprite("moth", sheet, frames)
+    sheet, frames = gen_plant()
+    add_sprite("plant", sheet, frames)
+    sheet, frames = gen_luckybox()
+    add_sprite("luckybox", sheet, frames)
     sheet, frames = gen_spore()
     add_sprite("spore", sheet, frames)
     sheet, frames = gen_boss()

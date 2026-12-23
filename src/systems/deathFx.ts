@@ -77,6 +77,28 @@ export function playEnemyDeath(scene: Phaser.Scene, kind: EnemyKind, sprite: Pha
     return;
   }
 
+  if (kind === 'plant') {
+    // Tumbuhan: kepala terpuntir ke samping lalu tumbang layu ke tanah.
+    const dir = sprite.flipX ? -1 : 1;
+    scene.tweens.add({
+      targets: sprite,
+      angle: dir * 72,
+      scaleY: plan.squashY,
+      scaleX: plan.squashX,
+      duration: plan.durationMs - 200,
+      ease: 'Quad.easeIn',
+    });
+    scene.tweens.add({
+      targets: sprite,
+      alpha: 0,
+      delay: plan.durationMs - 240,
+      duration: 240,
+      ease: 'Quad.easeIn',
+      onComplete: () => sprite.destroy(),
+    });
+    return;
+  }
+
   if (kind === 'moth') {
     const dir = sprite.flipX ? -1 : 1;
     scene.tweens.add({

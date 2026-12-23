@@ -1,23 +1,31 @@
 import type Phaser from 'phaser';
 import { TUNING } from '../config';
+import { ledgeAhead } from './ledge';
+import { inPlantRange, PLANT } from './plantShot';
 
 const SLIME = { speed: 40, range: 48 } as const;
 const MOTH = { speed: 30, range: 64, bobAmp: 12, bobFreq: 2 } as const;
 const PLATFORM_SPEED = 40;
 /** Lama boss memakai frame hurt setelah diinjak (sebelum kembali ke idle). */
 const BOSS_HURT_MS = 520;
+/** Lama animasi mulut terbuka tanaman setelah menembak. */
+const PLANT_SHOOT_MS = 380;
 
 /**
  * Musuh darat: patroli bolak-balik pada jarak tetap dari titik spawn.
  * Cahaya lentera tidak memengaruhi musuh sama sekali — ia hanya menerangi jalan.
  * Musuh dikalahkan dengan injakan dari atas.
+ * Bila `groundAt` diberikan, slime berbalik di bibir jurang alih-alih melangkah ke udara.
  */
 export class Slime {
   dir = 1;
   dying = false;
   private readonly homeX: number;
 
-  constructor(readonly sprite: Phaser.Physics.Arcade.Sprite) {
+  constructor(
+    readonly sprite: Phaser.Physics.Arcade.Sprite,
+    private readonly groundAt?: (x: number, y: number) => boolean,
+  ) {
     this.homeX = sprite.x;
   }
 
@@ -28,11 +36,14 @@ export class Slime {
   update(dtMs: number): void {
     if (!this.alive) return;
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
+    const stepPx = SLIME.speed * (Math.max(0, dtMs) / 1000) + 2;
     if (this.sprite.x >= this.homeX + SLIME.range) this.dir = -1;
     else if (this.sprite.x <= this.homeX - SLIME.range) this.dir = 1;
+    else if (this.groundAt && ledgeAhead(this.dir, this.sprite.x, body.bottom, stepPx, this.groundAt)) {
+      this.dir = -this.dir;
+    }
     body.setVelocityX(this.dir * SLIME.speed);
     this.sprite.setFlipX(this.dir < 0);
-    void dtMs;
   }
 }
 
@@ -60,6 +71,50 @@ export class Moth {
     const y = this.homeY + Math.sin(this.t * MOTH.bobFreq) * MOTH.bobAmp;
     this.sprite.setPosition(x, y);
     this.sprite.setFlipX(Math.cos(this.t * (MOTH.speed / MOTH.range)) < 0);
+  }
+}
+
+/**
+ * Tumbuhan spora: musuh diam yang menembakkan spora melengkung ke arah pemain
+ * bila dalam jangkauan (horizontal ≤ PLANT.range, ketinggian ≤ PLANT.maxDy).
+ * Jeda antar tembakan PLANT.cooldownMs; tembakan pertama sedikit tertunda agar
+ * pemain yang baru masuk jangkauan masih punya waktu membaca ancamannya.
+ * Tetap bisa dikalahkan dengan injakan dari atas seperti slime.
+ */
+export class SporePlant {
+  dying = false;
+  private cooldownMs: number = PLANT.firstDelayMs;
+
+  constructor(readonly sprite: Phaser.Physics.Arcade.Sprite) {
+    (sprite.body as Phaser.Physics.Arcade.Body).moves = false;
+    sprite.play('plant_idle');
+  }
+
+  get alive(): boolean {
+    return this.sprite.active && !this.dying;
+  }
+
+  /** Titik keluar spora = mulut di kepala (sprite 24x24, kepala di paruh atas). */
+  muzzle(): { x: number; y: number } {
+    return { x: this.sprite.x, y: this.sprite.y - 2 };
+  }
+
+  update(dtMs: number, target: { x: number; y: number } | null): { shoot: boolean } {
+    if (!this.alive) return { shoot: false };
+    this.cooldownMs = Math.max(0, this.cooldownMs - Math.max(0, dtMs));
+    if (!target || this.cooldownMs > 0) return { shoot: false };
+    if (!inPlantRange({ x: this.sprite.x, y: this.sprite.y }, target)) return { shoot: false };
+    this.cooldownMs = PLANT.cooldownMs;
+    this.playShoot();
+    return { shoot: true };
+  }
+
+  private playShoot(): void {
+    const scene = this.sprite.scene;
+    this.sprite.play('plant_shoot', true);
+    scene.time.delayedCall(PLANT_SHOOT_MS, () => {
+      if (this.alive) this.sprite.play('plant_idle', true);
+    });
   }
 }
 

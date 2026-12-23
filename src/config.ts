@@ -15,4 +15,4 @@ export const TUNING = {
   bossHits: 3, bossStompInvulnMs: 340, bossShotSpeed: 60, bossShotCooldownMs: 2500,
   maxLives: 3, invulnMs: 1500, respawnDelayMs: 600, gameOverDelayMs: 900, levelClearDelayMs: 800,
 } as const;
-export const SCORE = { spore: 100, stomp: 100, boss: 1000, lifeBonus: 500 } as const;
+export const SCORE = { spore: 100, stomp: 100, boss: 1000, lifeBonus: 500, heartFull: 300 } as const;

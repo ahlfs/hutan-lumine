@@ -60,25 +60,29 @@ describe('level konten', () => {
     }
   });
 
-  it('level 1: 2 darkZone kecil (w 18..22), 3 spora, 2 slime, 1 moth, 2 sign', () => {
+  it('level 1: 2 darkZone kecil (w 18..22), 3 spora, musuh lebih padat, 3 kotak, 2 sign', () => {
     expect(LEVELS[0].darkZones).toHaveLength(2);
     for (const z of LEVELS[0].darkZones) {
       expect(z.w).toBeGreaterThanOrEqual(18);
       expect(z.w).toBeLessThanOrEqual(22);
     }
     expect(countType(0, 'spore')).toBe(3);
-    expect(countType(0, 'enemy_slime')).toBe(2);
-    expect(countType(0, 'enemy_moth')).toBe(1);
+    expect(countType(0, 'enemy_slime')).toBe(3);
+    expect(countType(0, 'enemy_moth')).toBe(2);
+    expect(countType(0, 'enemy_plant')).toBe(2);
+    expect(countType(0, 'lucky_box')).toBe(3);
     expect(countType(0, 'sign')).toBe(2);
     expect(LEVELS[0].entities.some((e) => e.text === 'TAHAN X UNTUK BERSINAR')).toBe(true);
   });
 
-  it('level 2: 5 darkZone besar, 6 spora tersembunyi, 3 slime, 3 moth, platform R, 2 platform bergerak', () => {
+  it('level 2: 5 darkZone besar, 6 spora tersembunyi, 11 musuh, 4 kotak, platform R, 2 platform bergerak', () => {
     expect(LEVELS[1].darkZones).toHaveLength(5);
     for (const z of LEVELS[1].darkZones) expect(z.w).toBeGreaterThanOrEqual(30);
     expect(countType(1, 'spore_hidden')).toBe(6);
-    expect(countType(1, 'enemy_slime')).toBe(3);
-    expect(countType(1, 'enemy_moth')).toBe(3);
+    expect(countType(1, 'enemy_slime')).toBe(4);
+    expect(countType(1, 'enemy_moth')).toBe(4);
+    expect(countType(1, 'enemy_plant')).toBe(3);
+    expect(countType(1, 'lucky_box')).toBe(4);
     expect(countType(1, 'platform_move')).toBe(2);
     expect(revealCount(1)).toBeGreaterThanOrEqual(4);
     expect(LEVELS[1].music).toBe('bgm_cave');
@@ -94,6 +98,10 @@ describe('level konten', () => {
     expect(boss.x).toBeLessThan(portal.x);
     expect(countType(2, 'platform_move')).toBe(2);
     expect(revealCount(2)).toBeGreaterThanOrEqual(2);
+    expect(countType(2, 'enemy_slime')).toBe(4);
+    expect(countType(2, 'enemy_moth')).toBe(4);
+    expect(countType(2, 'enemy_plant')).toBe(4);
+    expect(countType(2, 'lucky_box')).toBe(4);
     // Arena flat minimal 30 tile di sekitar boss.
     const bossRow = [...l3.rows[boss.y]].slice(boss.x - 15, boss.x + 16).join('');
     expect(bossRow).not.toMatch(/[^.#]/);
@@ -137,6 +145,45 @@ describe('level konten', () => {
           expect(tiles[e.y + 1]?.[e.x]).toBe('solid');
         }
       }
+    }
+  });
+
+  it('musuh jauh dari titik spawn & checkpoint (minimal 6 tile = 96 px)', () => {
+    for (const level of LEVELS) {
+      const anchors = level.entities.filter((e) => e.type === 'player_start' || e.type === 'checkpoint');
+      for (const e of level.entities) {
+        if (e.type !== 'enemy_slime' && e.type !== 'enemy_moth' && e.type !== 'enemy_plant') continue;
+        for (const a of anchors) expect(Math.abs(e.x - a.x)).toBeGreaterThanOrEqual(6);
+      }
+    }
+  });
+
+  it('musuh darat berdiri di tanah padat dan lucky box punya ruang kosong di atasnya', () => {
+    for (const level of LEVELS) {
+      const tiles = parseLevel(level).tiles;
+      for (const e of level.entities) {
+        if (e.type === 'enemy_slime' || e.type === 'enemy_plant') {
+          expect(tiles[e.y + 1]?.[e.x]).toBe('solid');
+        }
+        if (e.type === 'lucky_box') {
+          // kotak 2 tile di atas tanah: 2 baris kosong di bawahnya, tanah padat di bawah itu
+          expect(tiles[e.y][e.x]).toBe('empty');
+          expect(tiles[e.y + 1][e.x]).toBe('empty');
+          expect(tiles[e.y + 3][e.x]).toBe('solid');
+        }
+      }
+    }
+  });
+
+  it('kepala pemain terjangkau untuk menyundul lucky box (tidak lebih tinggi dari lompatan)', () => {
+    // Lompatan: v²/2g = 235²/(2·620) ≈ 44.5 px. Sisi bawah kotak = 2 tile (32 px) di atas tanah,
+    // kepala berdiri 26 px -> perlu naik 6 px saja.
+    for (const level of LEVELS) {
+      for (const e of level.entities) {
+        if (e.type !== 'lucky_box') continue;
+        expect(e.y).toBeGreaterThan(0);
+      }
+      expect(level.entities.some((e) => e.type === 'lucky_box')).toBe(true);
     }
   });
 });

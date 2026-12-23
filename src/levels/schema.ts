@@ -4,6 +4,8 @@ export type EntityType =
   | 'spore_hidden'
   | 'enemy_slime'
   | 'enemy_moth'
+  | 'enemy_plant'
+  | 'lucky_box'
   | 'boss'
   | 'checkpoint'
   | 'goal_portal'

@@ -19,6 +19,15 @@ describe('enemyDeathPlan', () => {
     expect(p.squashY).toBe(1);
   });
 
+  it('tumbuhan diinjak: tumbang layu (miring + gepeng), tanpa putaran', () => {
+    const p = enemyDeathPlan('plant');
+    expect(p.spin).toBe(false);
+    expect(p.squashY).toBeLessThan(0.4);
+    expect(p.dropPx).toBe(0);
+    expect(p.durationMs).toBeLessThanOrEqual(TUNING.respawnDelayMs);
+    expect(p.burst.count).toBeGreaterThan(0);
+  });
+
   it('boss: goyang lebih lama dan runtuh', () => {
     const p = enemyDeathPlan('boss');
     expect(p.shakeMs).toBeGreaterThan(0);

@@ -48,6 +48,9 @@ export const ANIM_DEFS: readonly AnimDef[] = [
   { key: 'slime_walk', texture: 'slime', frames: ['walk_0', 'walk_1', 'walk_2', 'walk_3'], frameRate: 8, repeat: -1 },
   { key: 'slime_cower', texture: 'slime', frames: ['cower_0', 'cower_1'], frameRate: 5, repeat: -1 },
   { key: 'moth_fly', texture: 'moth', frames: ['fly_0', 'fly_1', 'fly_2', 'fly_3'], frameRate: 10, repeat: -1 },
+  { key: 'plant_idle', texture: 'plant', frames: ['idle_0', 'idle_1'], frameRate: 3, repeat: -1 },
+  { key: 'plant_shoot', texture: 'plant', frames: ['shoot_0', 'shoot_1'], frameRate: 6, repeat: 0 },
+  { key: 'luckybox_idle', texture: 'luckybox', frames: ['idle_0', 'idle_1'], frameRate: 3, repeat: -1 },
   { key: 'spore_spin', texture: 'spore', frames: ['spin_0', 'spin_1', 'spin_2', 'spin_3'], frameRate: 8, repeat: -1 },
   { key: 'boss_idle', texture: 'boss', frames: ['idle_0', 'idle_1'], frameRate: 4, repeat: -1 },
   { key: 'boss_hurt', texture: 'boss', frames: ['hurt_0', 'hurt_1'], frameRate: 6, repeat: 0 },
@@ -60,7 +63,8 @@ const BAR = { x: 154, y: 182, w: 172, h: 8 } as const;
 const TIPS = [
   'TAHAN X UNTUK MENYALAKAN LENTERA',
   'LONCATI MUSUH DARI ATAS UNTUK MENGALAHKANNYA',
-  'CAHAYA MEMBUAT MUSUH KETAKUTAN, BUKAN MATI',
+  'CAHAYA MEMBUKA JALAN TERSEMBUNYI, BUKAN MELUKAI MUSUH',
+  'SUNDUL KOTAK EMAS DARI BAWAH UNTUK HADIAH',
   'SPORA MEMULIHKAN ENERGI LENTERAMU',
   'CHECKPOINT MENYIMPAN POSISIMU',
 ];

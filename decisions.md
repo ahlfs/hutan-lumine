@@ -19,6 +19,9 @@ Status: brainstorming selesai; desain disetujui 2026-12-21. Spec: docs/superpowe
 
 13. **Hero** — "Penjelajah Lentera" (anak berjubah daun + tongkat lentera), glow bersumber di ujung tongkat dengan falloff bertingkat; ruang gelap dibingkai gua batu; checkpoint berlabel CHECKPOINT + panah.
 14. **Nyawa** — ikon hati piksel (full/empty) di HUD, bukan sprite hero.
-15. **Cahaya tidak membunuh** — musuh tersinari mengkeret/membeku (slime, moth) dan boss terpaku tanpa menembak; kematian hanya lewat injakan dari atas (slime 1x, boss 3x). Skor shade dihapus.
+15. **Cahaya tidak membunuh** — lentera murni penerangan jalan: tidak membekukan, tidak mengkeretkan, tidak melukai musuh (revisi: efek cower/beku dihapus total). Kematian hanya lewat injakan dari atas (slime, moth, tumbuhan 1x; boss 3x). Skor shade dihapus.
 16. **Animasi mati** — berbeda per penyebab: slime gepeng, moth berputar jatuh, boss runtuh, pemain terpental (kena musuh) / berputar jatuh (jurang) / rebah lebih lama (game over).
 17. **Layar menu** — Preload, Title, Pause, GameOver, LevelClear diberi efek: parallax bergerak, kunang-kunang, halo, panel piksel, partikel, animasi masuk, transisi fade.
+18. **Lucky box** — kotak emas solid yang disundul dari bawah (kepala menumbuk sisi bawah). Sekali pakai: hadiah acak berbobot spora 55 / energi +30 30 / hati 15; hati saat nyawa penuh atau energi saat meter penuh diganti skor (300 / 100) agar hadiah tidak terbuang. Setelah disundul frame jadi `used` dan kotak tetap solid.
+19. **Musuh lebih banyak + tipe baru** — kepadatan naik: L1 7, L2 11, L3 12 (plus boss). Tipe baru *tumbuhan spora*: diam, menembak spora melengkung ke pemain bila |dx| 24..110 px & |dy| ≤ 96 px, jeda 1,8 dtk, bisa diinjak (mati layu). Musuh & kotak minimal 8–10 tile dari spawn/checkpoint; di L1 semua musuh di luar gua gelap. Slime berbalik di bibir jurang (bukan melangkah ke udara).
+20. **Kotak per level** — L1 3, L2 4, L3 4, mengambang 2 tile di atas tanah dengan ruang kosong di atasnya.

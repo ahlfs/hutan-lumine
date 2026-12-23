@@ -5,7 +5,7 @@ import { PALETTE } from '../palette';
  * efek bisa diuji tanpa browser. Dipakai `deathFx.ts` untuk menjalankannya.
  */
 
-export type EnemyKind = 'slime' | 'moth' | 'boss';
+export type EnemyKind = 'slime' | 'moth' | 'plant' | 'boss';
 export type PlayerDeathCause = 'hit' | 'fall' | 'gameover';
 
 export interface BurstSpec {
@@ -59,6 +59,17 @@ export function enemyDeathPlan(kind: EnemyKind): EnemyDeathPlan {
         dropPx: 52,
         shakeMs: 0,
         burst: { count: 16, colors: [PALETTE[8], PALETTE[9], PALETTE[10], PALETTE[15]], speed: 95, lifespanMs: 540, gravityY: 40 },
+      };
+    case 'plant':
+      // Diinjak: kepala terpuntir lalu tumbang layu (miring ke bawah, memudar).
+      return {
+        durationMs: 520,
+        squashX: 1.2,
+        squashY: 0.35,
+        spin: false,
+        dropPx: 0,
+        shakeMs: 0,
+        burst: { count: 18, colors: [PALETTE[12], PALETTE[13], PALETTE[8], PALETTE[0]], speed: 110, lifespanMs: 500, gravityY: 170 },
       };
     case 'boss':
       // Tiga injakan: goyang, berkedip putih, runtuh.
